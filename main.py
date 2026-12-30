@@ -24,11 +24,17 @@ from core.vk_images import download_message_photos, extract_photo_urls
 
 
 def configure_logging(level: str) -> None:
+    numeric_level = getattr(logging, level, logging.INFO)
     logging.basicConfig(
-        level=getattr(logging, level, logging.INFO),
+        level=numeric_level,
         format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
         handlers=[logging.StreamHandler(sys.stdout)],
     )
+    # VKBottle may configure logging before this function is called.
+    # Set levels explicitly so its DEBUG traffic does not flood the console.
+    logging.getLogger().setLevel(numeric_level)
+    logging.getLogger("vkbottle").setLevel(logging.WARNING)
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def split_vk_message(text: str, limit: int) -> list[str]:
@@ -78,6 +84,66 @@ def build_bot():
     )
 
     username_cache: dict[int, str] = {}
+    memory_refresh_tasks: dict[int, asyncio.Task[None]] = {}
+    last_activity: dict[int, float] = {}
+
+    async def refresh_memory_after_idle(peer_id: int) -> None:
+        """Update long-term memory only after the current conversation becomes idle."""
+        loop = asyncio.get_running_loop()
+        try:
+            # Give the conversation time to continue. A new message cancels this task.
+            while True:
+                remaining = 10.0 - (loop.time() - last_activity.get(peer_id, loop.time()))
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(remaining, 2.0))
+
+            memory_state = database.get_memory_state(peer_id)
+            memory_batch, memory_cutoff = database.get_memory_batch(
+                peer_id,
+                after_id=int(memory_state["through_message_id"]),
+                keep_recent=settings.context_messages,
+            )
+            if len(memory_batch) < 8:
+                return
+
+            updated_memory = await ollama.update_memory(
+                previous_summary=str(memory_state["summary"]),
+                messages=memory_batch,
+                existing_user_memories=database.get_user_memories(peer_id),
+            )
+            database.save_memory(
+                peer_id=peer_id,
+                summary=updated_memory["chat_summary"],
+                through_message_id=memory_cutoff,
+                user_memories=updated_memory["user_memories"],
+            )
+            logger.info(
+                "Long-term memory updated in background: peer=%s "
+                "summarized_messages=%s participants=%s",
+                peer_id,
+                len(memory_batch),
+                len(updated_memory["user_memories"]),
+            )
+        except asyncio.CancelledError:
+            raise
+        except OllamaError as exc:
+            logger.warning("Background memory update failed for peer %s: %s", peer_id, exc)
+        except Exception:
+            logger.exception("Unexpected background memory error in peer %s", peer_id)
+
+    def schedule_memory_refresh(peer_id: int) -> None:
+        current = memory_refresh_tasks.get(peer_id)
+        if current is not None and not current.done():
+            return
+        task = asyncio.create_task(refresh_memory_after_idle(peer_id))
+        memory_refresh_tasks[peer_id] = task
+
+        def cleanup(done_task: asyncio.Task[None]) -> None:
+            if memory_refresh_tasks.get(peer_id) is done_task:
+                memory_refresh_tasks.pop(peer_id, None)
+
+        task.add_done_callback(cleanup)
 
     async def get_username(user_id: int) -> str:
         if user_id in username_cache:
@@ -161,6 +227,11 @@ def build_bot():
             )
             return
 
+        last_activity[peer_id] = asyncio.get_running_loop().time()
+        pending_memory_task = memory_refresh_tasks.get(peer_id)
+        if pending_memory_task is not None and not pending_memory_task.done():
+            pending_memory_task.cancel()
+
         if text.lower().strip() in {"/clear", "/очистить", "!clear", "!очистить"}:
             database.clear_peer(peer_id)
             await message.answer("Контекст этой беседы очищен.")
@@ -232,38 +303,6 @@ def build_bot():
         ):
             return
 
-        # Refresh long-term memory only when enough older messages accumulated.
-        # The newest CONTEXT_MESSAGES remain verbatim in the prompt; older messages
-        # are compressed once and tracked by through_message_id.
-        memory_state = database.get_memory_state(peer_id)
-        memory_batch, memory_cutoff = database.get_memory_batch(
-            peer_id,
-            after_id=int(memory_state["through_message_id"]),
-            keep_recent=settings.context_messages,
-        )
-        if len(memory_batch) >= 8:
-            try:
-                updated_memory = await ollama.update_memory(
-                    previous_summary=str(memory_state["summary"]),
-                    messages=memory_batch,
-                    existing_user_memories=database.get_user_memories(peer_id),
-                )
-                database.save_memory(
-                    peer_id=peer_id,
-                    summary=updated_memory["chat_summary"],
-                    through_message_id=memory_cutoff,
-                    user_memories=updated_memory["user_memories"],
-                )
-                logger.info(
-                    "Long-term memory updated: peer=%s summarized_messages=%s participants=%s",
-                    peer_id,
-                    len(memory_batch),
-                    len(updated_memory["user_memories"]),
-                )
-            except OllamaError as exc:
-                # A memory failure must not prevent the normal reply.
-                logger.warning("Memory update failed for peer %s: %s", peer_id, exc)
-
         history = database.get_history(peer_id, settings.context_messages)
         memory_context = database.get_memory_context(peer_id)
         try:
@@ -298,6 +337,10 @@ def build_bot():
             len(answer),
         )
 
+        # Memory summarization uses the same local model, so run it only after
+        # sending the answer and after the conversation has been idle for 10 seconds.
+        schedule_memory_refresh(peer_id)
+
     return bot, ollama, logger
 
 
@@ -309,7 +352,7 @@ def main() -> None:
         raise SystemExit(1)
     logger.info(detail)
     logger.info("SpoilernayaAI starting. Press Ctrl+C to stop.")
-    bot.run_forever()
+    bot.run()
 
 
 if __name__ == "__main__":
