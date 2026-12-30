@@ -18,15 +18,15 @@ CONTINUATION_WORDS = {
     "покажи другие", "скинь ещё", "скинь еще",
 }
 ACTION_RE = re.compile(
-    r"^(?:пожалуйста\\s+)?(?:найди|покажи|скинь|пришли|отправь|подбери|ищи|загугли)"
-    r"(?:\\s+мне)?\\s+(?:(?:в интернете|онлайн)\\s+)?"
+    r"^(?:пожалуйста\s+)?(?:найди|покажи|скинь|пришли|отправь|подбери|ищи|загугли)"
+    r"(?:\s+мне)?\s+(?:(?:в интернете|онлайн)\s+)?"
     r"(?:фото(?:графии)?|фотки?|картинки?|изображени[ея])"
-    r"\\s*(?:(?:с|про|на тему)\\s*)?(.+?)\\s*[.!?]*$",
+    r"\s*(?:(?:с|про|на тему)\s*)?(.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
 NOUN_FIRST_RE = re.compile(
     r"^(?:фото(?:графии)?|фотки?|картинки?|изображени[ея])"
-    r"\\s+(?:(?:с|про|на тему)\\s+)?(.+?)\\s*[.!?]*$",
+    r"\s+(?:(?:с|про|на тему)\s+)?(.+?)\s*[.!?]*$",
     re.IGNORECASE,
 )
 
@@ -57,7 +57,7 @@ class ImageSearchResult:
         if self.license_name:
             details.append(f"лицензия: {self.license_name}")
         suffix = f" ({'; '.join(details)})" if details else ""
-        return f"{self.title}{suffix}\\nИсточник: {self.description_url}"
+        return f"{self.title}{suffix}\nИсточник: {self.description_url}"
 
 
 def parse_image_search_request(
@@ -83,7 +83,7 @@ def parse_image_search_request(
     match = ACTION_RE.match(normalized) or NOUN_FIRST_RE.match(normalized)
     if not match:
         return None
-    query = re.sub(r"\\s+", " ", match.group(1)).strip(" \\t.,!?;:")
+    query = re.sub(r"\s+", " ", match.group(1)).strip(" \t.,!?;:")
     if len(query) < 2:
         return None
     return ImageSearchRequest(query=query[:160], offset=0)
@@ -92,13 +92,13 @@ def parse_image_search_request(
 def _plain_text(value: object) -> str:
     text = html.unescape(str(value or ""))
     text = re.sub(r"<[^>]*>", " ", text)
-    return re.sub(r"\\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _image_mime(data: bytes) -> str | None:
-    if data.startswith(b"\\xff\\xd8\\xff"):
+    if data.startswith(b"\xff\xd8\xff"):
         return "image/jpeg"
-    if data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
