@@ -42,6 +42,7 @@ class ChatDatabase:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     peer_id INTEGER NOT NULL,
                     vk_message_id INTEGER,
+                    event_key TEXT,
                     user_id INTEGER,
                     username TEXT NOT NULL,
                     role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
@@ -65,6 +66,19 @@ class ChatDatabase:
                 ON messages(peer_id, event_key)
                 WHERE event_key IS NOT NULL
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS processed_vk_events (
+                    peer_id INTEGER NOT NULL,
+                    event_key TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    PRIMARY KEY(peer_id, event_key)
+                )
+            """)
+            # Keep a rolling 30-day deduplication window without growing forever.
+            db.execute(
+                "DELETE FROM processed_vk_events WHERE created_at < ?",
+                (time.time() - 30 * 24 * 60 * 60,),
+            )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
             )
@@ -103,6 +117,14 @@ class ChatDatabase:
         if not content:
             return False
         with self._lock, self._session() as db:
+            if event_key is not None:
+                event_cursor = db.execute("""
+                    INSERT OR IGNORE INTO processed_vk_events(peer_id, event_key, created_at)
+                    VALUES (?, ?, ?)
+                """, (peer_id, event_key, time.time()))
+                if event_cursor.rowcount != 1:
+                    return False
+
             cursor = db.execute("""
                 INSERT OR IGNORE INTO messages
                 (peer_id, vk_message_id, event_key, user_id, username, role, content, created_at)
@@ -110,6 +132,11 @@ class ChatDatabase:
             """, (
                 peer_id, vk_message_id, event_key, user_id, username, content, time.time()
             ))
+            if cursor.rowcount != 1 and event_key is not None:
+                db.execute(
+                    "DELETE FROM processed_vk_events WHERE peer_id = ? AND event_key = ?",
+                    (peer_id, event_key),
+                )
             return cursor.rowcount == 1
 
     def add_assistant_message(self, peer_id: int, content: str) -> None:
