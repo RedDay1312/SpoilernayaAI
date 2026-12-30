@@ -102,10 +102,19 @@ def build_bot():
         if settings.allowed_peer_ids and peer_id not in settings.allowed_peer_ids:
             return
 
-        photo_urls = extract_photo_urls(message)
+        photo_message = message
+        if getattr(message, "is_cropped", False):
+            try:
+                # VK may send a shortened event without full attachment metadata.
+                # VKBottle 4.3+ can fetch the complete message by conversation_message_id.
+                photo_message = await message.get_full_message()
+            except Exception as exc:
+                logger.warning("Could not fetch full VK message attachments: %s", exc)
+
+        photo_urls = extract_photo_urls(photo_message)
         if not text and not photo_urls:
             return
-        photos = await download_message_photos(message, logger)
+        photos = await download_message_photos(photo_message, logger)
 
         # Keep the photo marker in text history and the actual image bytes in SQLite.
         # This lets later messages refer to a picture even when the photo was sent
