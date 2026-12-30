@@ -211,8 +211,11 @@ class OllamaClient:
         self,
         history: list[dict],
         memory_context: dict | None = None,
+        extra_instruction: str | None = None,
     ) -> str:
         system_content = SYSTEM_PROMPT
+        if extra_instruction:
+            system_content += "\\n\\nДОПОЛНИТЕЛЬНАЯ ЗАДАЧА ДЛЯ ЭТОГО ОТВЕТА:\\n" + extra_instruction.strip()
         memory_message = self._memory_message(memory_context)
         if memory_message:
             system_content += "\n\n" + memory_message
