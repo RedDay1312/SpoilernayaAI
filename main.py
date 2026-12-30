@@ -99,7 +99,7 @@ def build_bot():
             return
 
         # A user message is stored even when it is not addressed to the bot.
-        # This lets Gemma see the full conversation, including other members.
+        # This lets the model see the full conversation, including other members.
         username = await get_username(user_id)
 
         is_private = peer_id == user_id
