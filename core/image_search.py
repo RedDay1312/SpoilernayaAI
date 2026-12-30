@@ -9,6 +9,7 @@ import httpx
 
 API_URL = "https://commons.wikimedia.org/w/api.php"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
+SEARCH_PAGE_SIZE = 12
 ALLOWED_IMAGE_HOSTS = {"upload.wikimedia.org"}
 ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
 CONTINUATION_WORDS = {
@@ -131,7 +132,7 @@ class WikimediaImageSearch:
             "generator": "search",
             "gsrsearch": query,
             "gsrnamespace": "6",
-            "gsrlimit": str(min(limit * 4, 12)),
+            "gsrlimit": str(SEARCH_PAGE_SIZE),
             "gsroffset": str(offset),
             "prop": "imageinfo",
             "iiprop": "url|mime|extmetadata",

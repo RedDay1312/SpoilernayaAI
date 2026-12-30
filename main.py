@@ -209,7 +209,7 @@ def build_bot():
                 if attachments:
                     caption = (
                         f"Нашёл изображения по запросу «{image_request.query}»."
-                        + "\\n\\n"
+                        + "\n\n"
                         + "\\n".join(sent_attributions)
                     )
                     await message.answer(caption, attachment=",".join(attachments))
