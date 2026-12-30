@@ -12,6 +12,7 @@ from config import load_settings
 from core.database import ChatDatabase
 from core.ollama_client import OllamaClient, OllamaError
 from core.reactions import is_directly_addressed
+from core.vk_events import incoming_event_key
 
 
 def configure_logging(level: str) -> None:
@@ -55,6 +56,7 @@ def build_bot():
     rebuild_message_send_response_models()
     bot = Bot(token=settings.vk_token)
     database = ChatDatabase(settings.database_path)
+    logger.info("SQLite database: %s", database.path)
     ollama = OllamaClient(
         host=settings.ollama_host,
         model=settings.ollama_model,
@@ -90,6 +92,7 @@ def build_bot():
         peer_id = int(raw_peer_id)
         user_id = int(raw_user_id)
         message_id = int(message.id) if getattr(message, "id", None) else None
+        event_key = incoming_event_key(message)
         text = visible_vk_text(str(message.text or "").strip())
 
         # Ignore service events, empty messages and all community messages.
@@ -109,9 +112,13 @@ def build_bot():
             username=username,
             content=text,
             vk_message_id=message_id,
+            event_key=event_key,
         )
         if not is_new:
-            logger.debug("Duplicate message ignored: peer=%s message=%s", peer_id, message_id)
+            logger.info(
+                "Duplicate VK event ignored: peer=%s message_id=%s event_key=%s",
+                peer_id, message_id, event_key,
+            )
             return
 
         if text.lower().strip() in {"/clear", "/очистить", "!clear", "!очистить"}:
