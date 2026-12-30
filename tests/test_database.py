@@ -200,3 +200,17 @@ def test_proactive_setting_is_persisted_per_chat(tmp_path):
 
     second.set_proactive_enabled(500, False)
     assert first.is_proactive_enabled(500) is False
+
+
+
+def test_proactive_daily_limit_is_persisted_and_resets_by_date(tmp_path):
+    path = tmp_path / "settings.sqlite3"
+    first = ChatDatabase(path)
+    first.set_proactive_enabled(500, True)
+    first.increment_proactive_daily_count(500, "2026-12-30")
+    first.increment_proactive_daily_count(500, "2026-12-30")
+
+    second = ChatDatabase(path)
+    assert second.get_proactive_daily_count(500, "2026-12-30") == 2
+    assert second.get_proactive_daily_count(500, "2026-12-31") == 0
+    assert second.get_proactive_daily_count(500, "2026-12-31") == 0
