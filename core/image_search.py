@@ -174,9 +174,6 @@ class OpenverseImageSearch:
         for item in items:
             if not isinstance(item, dict) or item.get("mature") is True:
                 continue
-            mime = str(item.get("filetype") or "").lower()
-            if mime and mime not in ALLOWED_MIME_TYPES:
-                continue
             image_url = str(item.get("url") or "").strip()
             landing_url = str(item.get("foreign_landing_url") or "").strip()
             try:
