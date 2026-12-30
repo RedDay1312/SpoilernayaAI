@@ -33,7 +33,7 @@ def is_directly_addressed(
         except (TypeError, ValueError):
             pass
 
-    if group_id and re.search(rf"\\[club{abs(int(group_id))}\\|", text, re.IGNORECASE):
+    if group_id and re.search(rf"\[club{abs(int(group_id))}\|", text, re.IGNORECASE):
         return True
 
     if re.search(r"(?i)(?<!\w)(спойлерная|spoilernaya)(?!\w)", text):
