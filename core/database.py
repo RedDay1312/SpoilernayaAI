@@ -50,7 +50,6 @@ class ChatDatabase:
                     created_at REAL NOT NULL
                 )
             """)
-            # Migrate databases created before event-level deduplication.
             columns = {
                 row["name"] for row in db.execute("PRAGMA table_info(messages)").fetchall()
             }
@@ -74,16 +73,28 @@ class ChatDatabase:
                     PRIMARY KEY(peer_id, event_key)
                 )
             """)
-            # Keep a rolling 30-day deduplication window without growing forever.
             db.execute(
                 "DELETE FROM processed_vk_events WHERE created_at < ?",
                 (time.time() - 30 * 24 * 60 * 60,),
             )
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS message_images (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    image_data BLOB NOT NULL,
+                    created_at REAL NOT NULL,
+                    UNIQUE(message_id, position)
+                )
+            """)
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_message_images_message "
+                "ON message_images(message_id, position)"
+            )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
             )
-            # One rolling summary per conversation. through_message_id prevents
-            # old messages from being summarized repeatedly.
             db.execute("""
                 CREATE TABLE IF NOT EXISTS chat_memory (
                     peer_id INTEGER PRIMARY KEY,
@@ -92,7 +103,6 @@ class ChatDatabase:
                     updated_at REAL NOT NULL
                 )
             """)
-            # Long-term facts are scoped to a participant inside one VK chat.
             db.execute("""
                 CREATE TABLE IF NOT EXISTS user_memory (
                     peer_id INTEGER NOT NULL,
@@ -112,6 +122,7 @@ class ChatDatabase:
         content: str,
         vk_message_id: int | None,
         event_key: str | None = None,
+        images: list[dict[str, bytes | str]] | None = None,
     ) -> bool:
         content = (content or "").strip()
         if not content:
@@ -137,12 +148,26 @@ class ChatDatabase:
             """, (
                 peer_id, vk_message_id, event_key, user_id, username, content, time.time()
             ))
-            if cursor.rowcount != 1 and event_key is not None:
-                db.execute(
-                    "DELETE FROM processed_vk_events WHERE peer_id = ? AND event_key = ?",
-                    (peer_id, event_key),
-                )
-            return cursor.rowcount == 1
+            if cursor.rowcount != 1:
+                if event_key is not None:
+                    db.execute(
+                        "DELETE FROM processed_vk_events WHERE peer_id = ? AND event_key = ?",
+                        (peer_id, event_key),
+                    )
+                return False
+
+            message_id = int(cursor.lastrowid)
+            for position, image in enumerate(images or []):
+                data = image.get("data")
+                mime_type = str(image.get("mime_type") or "")
+                if not isinstance(data, bytes) or not data or not mime_type.startswith("image/"):
+                    continue
+                db.execute("""
+                    INSERT INTO message_images
+                    (message_id, position, mime_type, image_data, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (message_id, position, mime_type, sqlite3.Binary(data), time.time()))
+            return True
 
     def add_assistant_message(self, peer_id: int, content: str) -> None:
         content = (content or "").strip()
@@ -155,14 +180,39 @@ class ChatDatabase:
                 VALUES (?, NULL, NULL, 'SpoilernayaAI', 'assistant', ?, ?)
             """, (peer_id, content, time.time()))
 
-    def get_history(self, peer_id: int, limit: int = 24) -> list[dict[str, Any]]:
+    def get_history(
+        self,
+        peer_id: int,
+        limit: int = 24,
+        image_limit: int = 4,
+    ) -> list[dict[str, Any]]:
         with self._lock, self._session() as db:
             rows = db.execute("""
                 SELECT id, user_id, username, role, content, created_at
                 FROM messages WHERE peer_id = ?
                 ORDER BY id DESC LIMIT ?
             """, (peer_id, limit)).fetchall()
-        return [dict(row) for row in reversed(rows)]
+            history = [dict(row) for row in reversed(rows)]
+            for item in history:
+                item["images"] = []
+
+            message_ids = [int(item["id"]) for item in history]
+            if message_ids and image_limit > 0:
+                placeholders = ",".join("?" for _ in message_ids)
+                image_rows = db.execute(f"""
+                    SELECT message_id, mime_type, image_data
+                    FROM message_images
+                    WHERE message_id IN ({placeholders})
+                    ORDER BY message_id DESC, position ASC
+                    LIMIT ?
+                """, (*message_ids, image_limit)).fetchall()
+                by_id = {int(item["id"]): item for item in history}
+                for image in reversed(image_rows):
+                    by_id[int(image["message_id"])]["images"].append({
+                        "mime_type": str(image["mime_type"]),
+                        "data": bytes(image["image_data"]),
+                    })
+        return history
 
     def get_memory_state(self, peer_id: int) -> dict[str, Any]:
         with self._lock, self._session() as db:
