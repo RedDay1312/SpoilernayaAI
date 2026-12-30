@@ -31,14 +31,21 @@ class OllamaClient:
                 response = await client.get(f"{self.host}/api/tags")
                 response.raise_for_status()
                 payload = response.json()
+            if not isinstance(payload, dict):
+                return False, "Ollama вернула некорректный список моделей."
             models = {
-                item.get("name", "")
+                str(item.get("name", "")).strip()
                 for item in payload.get("models", [])
-                if isinstance(item, dict)
+                if isinstance(item, dict) and item.get("name")
             }
-            if self.model not in models and not any(
-                name.split(":")[0] == self.model.split(":")[0] for name in models
-            ):
+
+            def normalize_tag(name: str) -> str:
+                name = name.strip()
+                return name if ":" in name else f"{name}:latest"
+
+            if normalize_tag(self.model) not in {
+                normalize_tag(name) for name in models
+            }:
                 return False, (
                     f"Ollama доступна, но модель {self.model!r} не найдена. "
                     f"Установи её командой: ollama pull {self.model}"
@@ -155,9 +162,13 @@ class OllamaClient:
                 response = await client.post(f"{self.host}/api/chat", json=payload)
                 response.raise_for_status()
                 data = response.json()
-            raw = str((data.get("message") or {}).get("content") or "")
+            if not isinstance(data, dict) or not isinstance(data.get("message"), dict):
+                raise ValueError("Ollama вернула ответ неожиданной структуры.")
+            raw = str(data["message"].get("content") or "")
             result = json.loads(raw)
-        except (httpx.HTTPError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            if not isinstance(result, dict):
+                raise ValueError("Модель вернула JSON, но корневой элемент не является объектом.")
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
             raise OllamaError(f"Не удалось обновить долговременную память: {exc}") from exc
 
         summary = result.get("chat_summary")
@@ -214,6 +225,8 @@ class OllamaClient:
                 response = await client.post(f"{self.host}/api/chat", json=payload)
                 response.raise_for_status()
                 data = response.json()
+                if not isinstance(data, dict) or not isinstance(data.get("message"), dict):
+                    raise ValueError("Ollama вернула ответ неожиданной структуры.")
         except httpx.TimeoutException as exc:
             raise OllamaError(
                 f"Модель не успела ответить за {self.timeout:g} секунд. "
@@ -222,7 +235,7 @@ class OllamaClient:
         except httpx.HTTPStatusError as exc:
             detail = exc.response.text[:500]
             raise OllamaError(f"Ollama вернула HTTP {exc.response.status_code}: {detail}") from exc
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
             raise OllamaError(f"Ошибка запроса к Ollama: {exc}") from exc
 
         message = data.get("message") or {}
