@@ -186,3 +186,17 @@ def test_history_limits_number_of_images_but_keeps_latest_context(tmp_path):
         if item["images"]
     ]
     assert images == [b"image-4", b"image-5", b"image-6"]
+
+
+
+def test_proactive_setting_is_persisted_per_chat(tmp_path):
+    path = tmp_path / "settings.sqlite3"
+    first = ChatDatabase(path)
+    first.set_proactive_enabled(500, True)
+
+    second = ChatDatabase(path)
+    assert second.is_proactive_enabled(500) is True
+    assert second.is_proactive_enabled(600) is False
+
+    second.set_proactive_enabled(500, False)
+    assert first.is_proactive_enabled(500) is False
