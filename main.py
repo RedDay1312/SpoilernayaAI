@@ -11,7 +11,7 @@ from vkbottle.bot import Bot, Message
 
 from config import load_settings
 from core.database import ChatDatabase
-from core.image_search import ImageSearchError, WikimediaImageSearch, parse_image_search_request
+from core.image_search import (\n    SEARCH_PAGE_SIZE,\n    ImageSearchError,\n    WikimediaImageSearch,\n    parse_image_search_request,\n)
 from core.ollama_client import OllamaClient, OllamaError
 from core.reactions import is_directly_addressed
 from core.vk_events import incoming_event_key
@@ -204,7 +204,7 @@ def build_bot():
 
                 last_image_search[peer_id] = {
                     "query": image_request.query,
-                    "offset": image_request.offset + len(results),
+                    "offset": image_request.offset + SEARCH_PAGE_SIZE,
                 }
                 if attachments:
                     caption = (
