@@ -115,7 +115,7 @@ def build_bot():
             if not stored_content:
                 stored_content = "Пользователь отправил фотографию."
             stored_content += (
-                f"\\n[Прикреплено фотографий: {len(photos)} из {len(photo_urls)} загружено.]"
+                f"\n[Прикреплено фотографий: {len(photos)} из {len(photo_urls)} загружено.]"
             )
             if not photos:
                 stored_content += " Фото не удалось загрузить для визуального анализа."
