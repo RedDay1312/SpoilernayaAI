@@ -11,7 +11,12 @@ from vkbottle.bot import Bot, Message
 
 from config import load_settings
 from core.database import ChatDatabase
-from core.image_search import (\n    SEARCH_PAGE_SIZE,\n    ImageSearchError,\n    WikimediaImageSearch,\n    parse_image_search_request,\n)
+from core.image_search import (
+    SEARCH_PAGE_SIZE,
+    ImageSearchError,
+    WikimediaImageSearch,
+    parse_image_search_request,
+)
 from core.ollama_client import OllamaClient, OllamaError
 from core.reactions import is_directly_addressed
 from core.vk_events import incoming_event_key
@@ -210,7 +215,7 @@ def build_bot():
                     caption = (
                         f"Нашёл изображения по запросу «{image_request.query}»."
                         + "\n\n"
-                        + "\\n".join(sent_attributions)
+                        + "\n".join(sent_attributions)
                     )
                     await message.answer(caption, attachment=",".join(attachments))
                     logger.info(
