@@ -51,6 +51,7 @@ class Settings:
     vk_token: str
     vk_group_id: int
     allowed_peer_ids: frozenset[int]
+    admin_ids: frozenset[int]
     ollama_host: str
     ollama_model: str
     ollama_timeout: float
@@ -92,6 +93,10 @@ def load_settings() -> Settings:
         vk_token=token,
         vk_group_id=group_id,
         allowed_peer_ids=_peer_ids(),
+        admin_ids=frozenset(
+            int(part.strip()) for part in os.getenv("VK_ADMIN_IDS", "").split(",")
+            if part.strip()
+        ),
         ollama_host=host,
         ollama_model=os.getenv("OLLAMA_MODEL", "qwen3.5:9b").strip(),
         ollama_timeout=_float_env("OLLAMA_TIMEOUT", 240.0, 5.0, 1800.0),
