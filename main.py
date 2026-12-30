@@ -126,9 +126,42 @@ def build_bot():
         ):
             return
 
+        # Refresh long-term memory only when enough older messages accumulated.
+        # The newest CONTEXT_MESSAGES remain verbatim in the prompt; older messages
+        # are compressed once and tracked by through_message_id.
+        memory_state = database.get_memory_state(peer_id)
+        memory_batch, memory_cutoff = database.get_memory_batch(
+            peer_id,
+            after_id=int(memory_state["through_message_id"]),
+            keep_recent=settings.context_messages,
+        )
+        if len(memory_batch) >= 8:
+            try:
+                updated_memory = await ollama.update_memory(
+                    previous_summary=str(memory_state["summary"]),
+                    messages=memory_batch,
+                    existing_user_memories=database.get_user_memories(peer_id),
+                )
+                database.save_memory(
+                    peer_id=peer_id,
+                    summary=updated_memory["chat_summary"],
+                    through_message_id=memory_cutoff,
+                    user_memories=updated_memory["user_memories"],
+                )
+                logger.info(
+                    "Long-term memory updated: peer=%s summarized_messages=%s participants=%s",
+                    peer_id,
+                    len(memory_batch),
+                    len(updated_memory["user_memories"]),
+                )
+            except OllamaError as exc:
+                # A memory failure must not prevent the normal reply.
+                logger.warning("Memory update failed for peer %s: %s", peer_id, exc)
+
         history = database.get_history(peer_id, settings.context_messages)
+        memory_context = database.get_memory_context(peer_id)
         try:
-            answer = await ollama.generate(history)
+            answer = await ollama.generate(history, memory_context)
         except OllamaError as exc:
             logger.warning("Generation failed for peer %s: %s", peer_id, exc)
             await message.answer(f"Не удалось получить ответ от модели: {exc}")
