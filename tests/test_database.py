@@ -87,3 +87,32 @@ def test_clear_peer_also_clears_long_term_memory(tmp_path):
     db.clear_peer(500)
 
     assert db.get_memory_context(500) == {"summary": "", "participants": []}
+
+
+
+def test_duplicate_event_is_ignored_without_global_vk_message_id(tmp_path):
+    path = tmp_path / "shared.sqlite3"
+    first_process = ChatDatabase(path)
+    second_process = ChatDatabase(path)
+
+    assert first_process.add_user_message(
+        2000000001, 10, "Аня", "Привет", None, event_key="cmid:77"
+    )
+    assert not second_process.add_user_message(
+        2000000001, 10, "Аня", "Привет", None, event_key="cmid:77"
+    )
+    assert len(first_process.get_history(2000000001)) == 1
+
+
+def test_event_deduplication_survives_chat_clear(tmp_path):
+    db = ChatDatabase(tmp_path / "test.sqlite3")
+    assert db.add_user_message(
+        2000000001, 10, "Аня", "/clear", None, event_key="cmid:78"
+    )
+
+    db.clear_peer(2000000001)
+
+    assert not db.add_user_message(
+        2000000001, 10, "Аня", "/clear", None, event_key="cmid:78"
+    )
+    assert db.get_history(2000000001) == []
