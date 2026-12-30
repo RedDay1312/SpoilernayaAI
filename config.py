@@ -83,6 +83,9 @@ def load_settings() -> Settings:
         raise ValueError("OLLAMA_HOST must start with http:// or https://")
 
     database_path = Path(os.getenv("DATABASE_PATH", "data/spoilernaya.db"))
+    if not database_path.is_absolute():
+        # Keep one shared SQLite database regardless of the process working directory.
+        database_path = Path(__file__).resolve().parent / database_path
     database_path.parent.mkdir(parents=True, exist_ok=True)
 
     return Settings(
