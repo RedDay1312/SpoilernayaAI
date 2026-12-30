@@ -89,7 +89,6 @@ def build_bot():
     last_activity: dict[int, float] = {}
     series_tasks: dict[int, asyncio.Task[None]] = {}
     proactive_tasks: dict[int, asyncio.Task[None]] = {}
-    proactive_daily_counts: dict[int, tuple[str, int]] = {}
     proactive_delay_min = 15 * 60
     proactive_delay_max = 30 * 60
     proactive_daily_limit = 3
@@ -148,9 +147,7 @@ def build_bot():
 
             from datetime import date
             day_key = date.today().isoformat()
-            previous_day, sent_count = proactive_daily_counts.get(peer_id, (day_key, 0))
-            if previous_day != day_key:
-                sent_count = 0
+            sent_count = database.get_proactive_daily_count(peer_id, day_key)
             if sent_count >= proactive_daily_limit:
                 return
 
@@ -172,7 +169,7 @@ def build_bot():
                 return
             database.add_assistant_message(peer_id, answer)
             await send_peer_text(peer_id, answer)
-            proactive_daily_counts[peer_id] = (day_key, sent_count + 1)
+            database.increment_proactive_daily_count(peer_id, day_key)
             logger.info("Proactive message sent: peer=%s daily_count=%s", peer_id, sent_count + 1)
         except asyncio.CancelledError:
             raise
