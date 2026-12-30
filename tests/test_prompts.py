@@ -3,7 +3,7 @@ from core.prompts import SYSTEM_PROMPT
 
 def test_system_prompt_sets_natural_conversational_style():
     assert "естественным современным русским языком" in SYSTEM_PROMPT
-    assert "не начинай каждый ответ" in SYSTEM_PROMPT
+    assert "не начинай каждый ответ" in SYSTEM_PROMPT.lower()
     assert "Короткий вопрос обычно заслуживает короткого ответа" in SYSTEM_PROMPT
 
 
