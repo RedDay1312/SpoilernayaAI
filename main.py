@@ -11,6 +11,7 @@ from vkbottle.bot import Bot, Message
 
 from config import load_settings
 from core.database import ChatDatabase
+from core.chat_commands import parse_chat_command
 from core.image_search import (
     SEARCH_PAGE_SIZE,
     ImageSearchError,
@@ -86,6 +87,114 @@ def build_bot():
     username_cache: dict[int, str] = {}
     memory_refresh_tasks: dict[int, asyncio.Task[None]] = {}
     last_activity: dict[int, float] = {}
+    series_tasks: dict[int, asyncio.Task[None]] = {}
+    proactive_tasks: dict[int, asyncio.Task[None]] = {}
+    proactive_delay_min = 15 * 60
+    proactive_delay_max = 30 * 60
+    proactive_daily_limit = 3
+    series_interval = 3.0
+
+    async def send_peer_text(peer_id: int, text: str) -> None:
+        for chunk in split_vk_message(text, settings.max_message_length):
+            await bot.api.messages.send(
+                peer_id=peer_id, message=chunk,
+                random_id=random.randint(1, 2**31 - 1),
+            )
+
+    async def run_series(peer_id: int, count: int, mode: str, fixed_text: str = "") -> None:
+        instructions = {
+            "flood": "Продолжай текущую тему беседы живо и естественно. Добавь новую мысль или уместную реакцию, не повторяй сказанное.",
+            "chat": "Веди себя как обычный участник дружеской групповой беседы. Напиши короткую естественную реплику, которая органично продолжает текущую тему.",
+            "monologue": "Продолжай связный монолог по текущей теме. Это очередная часть одного выступления: не начинай заново и не повторяй предыдущие части.",
+            "questions": "Задай участникам один конкретный, интересный и не банальный вопрос по контексту беседы. Не повторяй предыдущие вопросы.",
+            "jokes": "Придумай одну новую короткую шутку, подходящую к контексту беседы. Не повторяй предыдущие шутки.",
+        }
+        try:
+            for index in range(count):
+                if mode == "spam":
+                    answer = fixed_text
+                else:
+                    answer = await ollama.generate(
+                        database.get_history(peer_id, settings.context_messages),
+                        database.get_memory_context(peer_id),
+                        extra_instruction=(
+                            instructions[mode] + f" Это сообщение {index + 1} из {count}. "
+                            "Верни только текст одной реплики, без нумерации и пояснений."
+                        ),
+                    )
+                database.add_assistant_message(peer_id, answer)
+                await send_peer_text(peer_id, answer)
+                if index + 1 < count:
+                    await asyncio.sleep(series_interval)
+        except asyncio.CancelledError:
+            logger.info("Message series stopped: peer=%s mode=%s", peer_id, mode)
+            raise
+        except OllamaError as exc:
+            logger.warning("Message series generation failed for peer %s: %s", peer_id, exc)
+            await send_peer_text(peer_id, f"Не удалось продолжить серию: {exc}")
+        except Exception:
+            logger.exception("Unexpected message series error in peer %s", peer_id)
+            await send_peer_text(peer_id, "Серия остановлена из-за внутренней ошибки.")
+
+    async def proactive_after_idle(peer_id: int, activity_mark: float) -> None:
+        try:
+            await asyncio.sleep(random.uniform(proactive_delay_min, proactive_delay_max))
+            if last_activity.get(peer_id) != activity_mark or not database.is_proactive_enabled(peer_id):
+                return
+            active = series_tasks.get(peer_id)
+            if active is not None and not active.done():
+                return
+
+            from datetime import date
+            day_key = date.today().isoformat()
+            sent_count = database.get_proactive_daily_count(peer_id, day_key)
+            if sent_count >= proactive_daily_limit:
+                return
+
+            history = database.get_history(peer_id, settings.context_messages)
+            if not history:
+                return
+            answer = await ollama.generate(
+                history, database.get_memory_context(peer_id),
+                extra_instruction=(
+                    "Ты находишься в групповой беседе и сейчас никто не обращается к тебе. "
+                    "Самостоятельно начни естественный разговор: подхвати одну из недавних тем, "
+                    "заметь интересную деталь или задай участникам уместный открытый вопрос. "
+                    "Не говори, что тебе скучно, не упоминай таймер или настройки. "
+                    "Не выдумывай события. Сделай одну короткую реплику, не более двух предложений. "
+                    "Если подходящей темы нет, верни ровно [SKIP]."
+                ),
+            )
+            if answer.strip() == "[SKIP]" or last_activity.get(peer_id) != activity_mark:
+                return
+            database.add_assistant_message(peer_id, answer)
+            await send_peer_text(peer_id, answer)
+            database.increment_proactive_daily_count(peer_id, day_key)
+            logger.info("Proactive message sent: peer=%s daily_count=%s", peer_id, sent_count + 1)
+        except asyncio.CancelledError:
+            raise
+        except OllamaError as exc:
+            logger.warning("Proactive generation failed for peer %s: %s", peer_id, exc)
+        except Exception:
+            logger.exception("Unexpected proactive message error in peer %s", peer_id)
+
+    def schedule_proactive(peer_id: int) -> None:
+        if not database.is_proactive_enabled(peer_id):
+            return
+        current = proactive_tasks.get(peer_id)
+        if current is not None and not current.done():
+            current.cancel()
+        activity_mark = last_activity.get(peer_id)
+        if activity_mark is None:
+            return
+        task = asyncio.create_task(proactive_after_idle(peer_id, activity_mark))
+        proactive_tasks[peer_id] = task
+
+        def cleanup(done_task: asyncio.Task[None]) -> None:
+            if proactive_tasks.get(peer_id) is done_task:
+                proactive_tasks.pop(peer_id, None)
+
+        task.add_done_callback(cleanup)
 
     async def refresh_memory_after_idle(peer_id: int) -> None:
         """Update long-term memory only after the current conversation becomes idle."""
@@ -228,6 +337,11 @@ def build_bot():
             return
 
         last_activity[peer_id] = asyncio.get_running_loop().time()
+        pending_proactive_task = proactive_tasks.get(peer_id)
+        if pending_proactive_task is not None and not pending_proactive_task.done():
+            pending_proactive_task.cancel()
+        if peer_id != user_id:
+            schedule_proactive(peer_id)
         pending_memory_task = memory_refresh_tasks.get(peer_id)
         if pending_memory_task is not None and not pending_memory_task.done():
             pending_memory_task.cancel()
@@ -236,6 +350,91 @@ def build_bot():
             database.clear_peer(peer_id)
             await message.answer("Контекст этой беседы очищен.")
             return
+
+        command = parse_chat_command(text)
+        if command is not None:
+            if user_id not in settings.admin_ids:
+                await message.answer(
+                    "Команды управления доступны только администраторам. "
+                    "Добавь свой VK ID в VK_ADMIN_IDS в файле .env."
+                )
+                return
+            if command.name == "help":
+                await message.answer(
+                    "Команды SpoilernayaAI:\n"
+                    "!спам текст [1-10] — повторить заданный текст;\n"
+                    "!флуд [1-10] — разные реплики по теме;\n"
+                    "!болталка [1-10] — поддерживать разговор;\n"
+                    "!монолог [1-10] — связный монолог частями;\n"
+                    "!вопросы [1-10] — задать разные вопросы;\n"
+                    "!шутки [1-10] — отправить разные шутки;\n"
+                    "!стоп — остановить серию;\n"
+                    "!инициатива вкл/выкл — самостоятельные реплики;\n"
+                    "!статус — состояние функций."
+                )
+                return
+            if command.name in {"usage_spam", "usage_count", "invalid_count", "initiative_help"}:
+                messages = {
+                    "usage_spam": "Формат: !спам текст [количество от 1 до 10]",
+                    "usage_count": "Укажи количество: например, !шутки 5. Допустимо от 1 до 10.",
+                    "invalid_count": "Количество сообщений должно быть от 1 до 10.",
+                    "initiative_help": "Формат: !инициатива вкл или !инициатива выкл",
+                }
+                await message.answer(messages[command.name])
+                return
+            if command.name == "initiative":
+                database.set_proactive_enabled(peer_id, bool(command.enabled))
+                if command.enabled:
+                    schedule_proactive(peer_id)
+                    await message.answer(
+                        "Самостоятельные реплики включены: после 15–30 минут тишины, "
+                        "не более 3 раз в сутки."
+                    )
+                else:
+                    pending = proactive_tasks.pop(peer_id, None)
+                    if pending is not None:
+                        pending.cancel()
+                    await message.answer("Самостоятельные реплики отключены.")
+                return
+            if command.name == "status":
+                enabled = database.is_proactive_enabled(peer_id)
+                active = series_tasks.get(peer_id)
+                running = active is not None and not active.done()
+                await message.answer(
+                    "Состояние SpoilernayaAI:\n"
+                    f"Самостоятельные реплики: {'включены' if enabled else 'выключены'}\n"
+                    f"Серия сообщений: {'выполняется' if running else 'не запущена'}\n"
+                    "Максимум в серии: 10 сообщений\n"
+                    f"Интервал: {int(series_interval)} сек."
+                )
+                return
+            if command.name == "stop":
+                active = series_tasks.pop(peer_id, None)
+                if active is not None and not active.done():
+                    active.cancel()
+                    await message.answer("Останавливаю серию сообщений.")
+                else:
+                    await message.answer("Сейчас активной серии нет.")
+                return
+            if command.name in {"spam", "flood", "chat", "monologue", "questions", "jokes"}:
+                active = series_tasks.get(peer_id)
+                if active is not None and not active.done():
+                    await message.answer("В этой беседе уже выполняется серия. Сначала используй !стоп.")
+                    return
+                task = asyncio.create_task(
+                    run_series(peer_id, command.count, command.name, command.text)
+                )
+                series_tasks[peer_id] = task
+
+                def cleanup_series(done_task: asyncio.Task[None]) -> None:
+                    if series_tasks.get(peer_id) is done_task:
+                        series_tasks.pop(peer_id, None)
+
+                task.add_done_callback(cleanup_series)
+                await message.answer(
+                    f"Запускаю серию из {command.count} сообщений."
+                )
+                return
 
         # Search is an explicit tool action; the language model never fabricates image URLs.
         image_request = parse_image_search_request(
@@ -348,6 +547,8 @@ def build_bot():
         # Memory summarization uses the same local model, so run it only after
         # sending the answer and after the conversation has been idle for 10 seconds.
         schedule_memory_refresh(peer_id)
+        if not is_private:
+            schedule_proactive(peer_id)
 
     return bot, ollama, logger
 
