@@ -52,7 +52,7 @@ def test_extracts_unique_photos_and_limits_count():
 
 
 def test_image_mime_is_detected_from_file_signature():
-    assert _image_mime(b"\\xff\\xd8\\xff" + b"jpeg") == "image/jpeg"
-    assert _image_mime(b"\\x89PNG\\r\\n\\x1a\\n" + b"png") == "image/png"
+    assert _image_mime(b"\xff\xd8\xff" + b"jpeg") == "image/jpeg"
+    assert _image_mime(b"\x89PNG\r\n\x1a\n" + b"png") == "image/png"
     assert _image_mime(b"RIFF" + b"xxxx" + b"WEBP" + b"webp") == "image/webp"
     assert _image_mime(b"not an image") is None
