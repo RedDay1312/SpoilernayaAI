@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import html
+import ipaddress
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 import httpx
 
-API_URL = "https://commons.wikimedia.org/w/api.php"
+API_URL = "https://api.openverse.org/v1/images/"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 SEARCH_PAGE_SIZE = 12
-ALLOWED_IMAGE_HOSTS = {"upload.wikimedia.org"}
 ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
 CONTINUATION_WORDS = {
     "ещё", "еще", "ещё фото", "еще фото", "ещё картинки", "еще картинки",
@@ -18,21 +18,21 @@ CONTINUATION_WORDS = {
     "покажи другие", "скинь ещё", "скинь еще",
 }
 ACTION_RE = re.compile(
-    r"^(?:пожалуйста\s+)?(?:найди|покажи|скинь|пришли|отправь|подбери|ищи|загугли)"
-    r"(?:\s+мне)?\s+(?:(?:в интернете|онлайн)\s+)?"
+    r"^(?:пожалуйста\\s+)?(?:найди|покажи|скинь|пришли|отправь|подбери|ищи|загугли)"
+    r"(?:\\s+мне)?\\s+(?:(?:в интернете|онлайн)\\s+)?"
     r"(?:фото(?:графии)?|фотки?|картинки?|изображени[ея])"
-    r"\s*(?:(?:с|про|на тему)\s*)?(.+?)\s*[.!?]*$",
+    r"\\s*(?:(?:с|про|на тему)\\s*)?(.+?)\\s*[.!?]*$",
     re.IGNORECASE,
 )
 NOUN_FIRST_RE = re.compile(
     r"^(?:фото(?:графии)?|фотки?|картинки?|изображени[ея])"
-    r"\s+(?:(?:с|про|на тему)\s+)?(.+?)\s*[.!?]*$",
+    r"\\s+(?:(?:с|про|на тему)\\s+)?(.+?)\\s*[.!?]*$",
     re.IGNORECASE,
 )
 
 
 class ImageSearchError(RuntimeError):
-    """Raised when Wikimedia image search or image download fails."""
+    """Raised when Openverse image search or image download fails."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +57,7 @@ class ImageSearchResult:
         if self.license_name:
             details.append(f"лицензия: {self.license_name}")
         suffix = f" ({'; '.join(details)})" if details else ""
-        return f"{self.title}{suffix}\nИсточник: {self.description_url}"
+        return f"{self.title}{suffix}\\nИсточник: {self.description_url}"
 
 
 def parse_image_search_request(
@@ -83,7 +83,7 @@ def parse_image_search_request(
     match = ACTION_RE.match(normalized) or NOUN_FIRST_RE.match(normalized)
     if not match:
         return None
-    query = re.sub(r"\s+", " ", match.group(1)).strip(" \t.,!?;:")
+    query = re.sub(r"\\s+", " ", match.group(1)).strip(" \\t.,!?;:")
     if len(query) < 2:
         return None
     return ImageSearchRequest(query=query[:160], offset=0)
@@ -92,31 +92,45 @@ def parse_image_search_request(
 def _plain_text(value: object) -> str:
     text = html.unescape(str(value or ""))
     text = re.sub(r"<[^>]*>", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\\s+", " ", text).strip()
 
 
 def _image_mime(data: bytes) -> str | None:
-    if data.startswith(b"\xff\xd8\xff"):
+    if data.startswith(b"\\xff\\xd8\\xff"):
         return "image/jpeg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+    if data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
         return "image/png"
     if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp"
     return None
 
 
-class WikimediaImageSearch:
-    """Search freely licensed/public-domain media on Wikimedia Commons."""
+def _validate_https_url(value: str) -> str:
+    """Reject non-HTTPS, credential-bearing and local/IP-literal URLs."""
+    parsed = urlparse(value)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+        raise ImageSearchError("Ссылка на изображение не прошла проверку безопасности.")
+    if host in {"localhost"} or host.endswith((".localhost", ".local", ".internal")):
+        raise ImageSearchError("Ссылка ведёт на локальный адрес и отклонена.")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and not address.is_global:
+        raise ImageSearchError("Ссылка ведёт на непубличный IP-адрес и отклонена.")
+    return value
+
+
+class OpenverseImageSearch:
+    """Search openly licensed images through the official Openverse API."""
 
     def __init__(self, timeout: float = 25.0) -> None:
         self.timeout = timeout
-        # Wikimedia requires an identifiable User-Agent with a contact URL.
-        # The repository URL is the project's public contact point.
         self.headers = {
             "User-Agent": (
-                "SpoilernayaAI/1.1 "
-                "(https://github.com/RedDay1312/SpoilernayaAI; "
-                "VK bot image search)"
+                "SpoilernayaAI/1.2 "
+                "(https://github.com/RedDay1312/SpoilernayaAI; VK bot image search)"
             ),
             "Accept": "application/json",
         }
@@ -132,18 +146,12 @@ class WikimediaImageSearch:
             raise ImageSearchError("Слишком короткий поисковый запрос.")
         limit = min(max(int(limit), 1), 3)
         offset = max(int(offset), 0)
+        page = offset // SEARCH_PAGE_SIZE + 1
         params = {
-            "action": "query",
-            "format": "json",
-            "formatversion": "2",
-            "generator": "search",
-            "gsrsearch": query,
-            "gsrnamespace": "6",
-            "gsrlimit": str(SEARCH_PAGE_SIZE),
-            "gsroffset": str(offset),
-            "prop": "imageinfo",
-            "iiprop": "url|mime|extmetadata",
-            "iiurlwidth": "1280",
+            "q": query,
+            "page": page,
+            "page_size": SEARCH_PAGE_SIZE,
+            "mature": "false",
         }
         try:
             async with httpx.AsyncClient(
@@ -155,77 +163,68 @@ class WikimediaImageSearch:
                 response.raise_for_status()
                 payload = response.json()
         except (httpx.HTTPError, ValueError) as exc:
-            raise ImageSearchError(f"Ошибка обращения к Wikimedia Commons: {exc}") from exc
+            raise ImageSearchError(f"Ошибка обращения к Openverse: {exc}") from exc
 
-        pages = payload.get("query", {}).get("pages", []) if isinstance(payload, dict) else []
-        if not isinstance(pages, list):
+        items = payload.get("results", []) if isinstance(payload, dict) else []
+        if not isinstance(items, list):
             return []
 
         results: list[ImageSearchResult] = []
         seen: set[str] = set()
-        for page in pages:
-            if not isinstance(page, dict):
+        for item in items:
+            if not isinstance(item, dict) or item.get("mature") is True:
                 continue
-            image_info = page.get("imageinfo") or []
-            if not image_info or not isinstance(image_info[0], dict):
+            mime = str(item.get("filetype") or "").lower()
+            if mime and mime not in ALLOWED_MIME_TYPES:
                 continue
-            info = image_info[0]
-            mime = str(info.get("mime") or "").lower()
-            if mime not in ALLOWED_MIME_TYPES:
+            image_url = str(item.get("url") or "").strip()
+            landing_url = str(item.get("foreign_landing_url") or "").strip()
+            try:
+                _validate_https_url(image_url)
+                _validate_https_url(landing_url)
+            except ImageSearchError:
                 continue
-            thumbnail_url = str(info.get("thumburl") or info.get("url") or "").strip()
-            description_url = str(
-                info.get("descriptionurl") or "https://commons.wikimedia.org/"
-            ).strip()
-            parsed = urlparse(thumbnail_url)
-            if (
-                parsed.scheme != "https"
-                or (parsed.hostname or "").lower() not in ALLOWED_IMAGE_HOSTS
-                or thumbnail_url in seen
-            ):
+            if image_url in seen:
                 continue
-            metadata = info.get("extmetadata") or {}
-            artist = _plain_text((metadata.get("Artist") or {}).get("value", ""))
-            license_name = _plain_text(
-                (metadata.get("LicenseShortName") or {}).get("value", "")
-            )
+            title = _plain_text(item.get("title")) or "Изображение"
+            artist = _plain_text(item.get("creator"))
+            license_name = _plain_text(item.get("license"))
             results.append(
                 ImageSearchResult(
-                    title=_plain_text(page.get("title") or "Изображение"),
-                    thumbnail_url=thumbnail_url,
-                    description_url=description_url,
+                    title=title[:200],
+                    thumbnail_url=image_url,
+                    description_url=landing_url,
                     artist=artist[:160],
                     license_name=license_name[:80],
                 )
             )
-            seen.add(thumbnail_url)
+            seen.add(image_url)
             if len(results) >= limit:
                 break
         return results
 
     async def download(self, result: ImageSearchResult) -> bytes:
-        parsed = urlparse(result.thumbnail_url)
-        if (
-            parsed.scheme != "https"
-            or (parsed.hostname or "").lower() not in ALLOWED_IMAGE_HOSTS
-        ):
-            raise ImageSearchError("Источник изображения не прошёл проверку безопасности.")
-
+        _validate_https_url(result.thumbnail_url)
         timeout = httpx.Timeout(self.timeout, connect=10.0)
         try:
             async with httpx.AsyncClient(
                 timeout=timeout,
                 follow_redirects=True,
-                headers=self.headers,
+                headers={"User-Agent": self.headers["User-Agent"]},
             ) as client:
                 async with client.stream("GET", result.thumbnail_url) as response:
                     response.raise_for_status()
-                    final_host = (response.url.host or "").lower()
-                    if final_host not in ALLOWED_IMAGE_HOSTS:
-                        raise ImageSearchError("Изображение перенаправлено на неизвестный домен.")
+                    _validate_https_url(str(response.url))
+                    content_type = response.headers.get("content-type", "").split(";")[0].lower()
+                    if content_type and content_type not in ALLOWED_MIME_TYPES:
+                        raise ImageSearchError("Сервер вернул неподдерживаемый MIME-тип.")
                     content_length = response.headers.get("content-length")
-                    if content_length and int(content_length) > MAX_IMAGE_BYTES:
-                        raise ImageSearchError("Изображение превышает лимит 5 МБ.")
+                    if content_length:
+                        try:
+                            if int(content_length) > MAX_IMAGE_BYTES:
+                                raise ImageSearchError("Изображение превышает лимит 5 МБ.")
+                        except ValueError:
+                            pass
                     data = bytearray()
                     async for chunk in response.aiter_bytes():
                         data.extend(chunk)
@@ -240,3 +239,7 @@ class WikimediaImageSearch:
         if _image_mime(raw) is None:
             raise ImageSearchError("Сервер вернул неподдерживаемый формат изображения.")
         return raw
+
+
+# Backwards-compatible import name for older integrations.
+WikimediaImageSearch = OpenverseImageSearch
