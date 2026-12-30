@@ -118,10 +118,15 @@ class ChatDatabase:
             return False
         with self._lock, self._session() as db:
             if event_key is not None:
+                now = time.time()
+                db.execute(
+                    "DELETE FROM processed_vk_events WHERE created_at < ?",
+                    (now - 30 * 24 * 60 * 60,),
+                )
                 event_cursor = db.execute("""
                     INSERT OR IGNORE INTO processed_vk_events(peer_id, event_key, created_at)
                     VALUES (?, ?, ?)
-                """, (peer_id, event_key, time.time()))
+                """, (peer_id, event_key, now))
                 if event_cursor.rowcount != 1:
                     return False
 
