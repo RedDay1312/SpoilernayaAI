@@ -74,7 +74,7 @@ class OllamaClient:
                 username = str(item.get("username") or "Участник")
                 message = {
                     "role": "user",
-                    "content": f"[Участник: {username}]\\n{content}",
+                    "content": f"[Участник: {username}]\n{content}",
                 }
                 images = []
                 for image in item.get("images") or []:
