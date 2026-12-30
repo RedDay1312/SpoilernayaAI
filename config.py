@@ -46,6 +46,19 @@ def _peer_ids() -> frozenset[int]:
         raise ValueError("VK_PEER_IDS must contain comma-separated integers") from exc
 
 
+def _admin_ids() -> frozenset[int]:
+    raw = os.getenv("VK_ADMIN_IDS", "").strip()
+    if not raw:
+        return frozenset()
+    try:
+        values = frozenset(int(part.strip()) for part in raw.split(",") if part.strip())
+    except ValueError as exc:
+        raise ValueError("VK_ADMIN_IDS must contain comma-separated VK user IDs") from exc
+    if any(value <= 0 for value in values):
+        raise ValueError("VK_ADMIN_IDS must contain positive VK user IDs")
+    return values
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     vk_token: str
@@ -93,10 +106,7 @@ def load_settings() -> Settings:
         vk_token=token,
         vk_group_id=group_id,
         allowed_peer_ids=_peer_ids(),
-        admin_ids=frozenset(
-            int(part.strip()) for part in os.getenv("VK_ADMIN_IDS", "").split(",")
-            if part.strip()
-        ),
+        admin_ids=_admin_ids(),
         ollama_host=host,
         ollama_model=os.getenv("OLLAMA_MODEL", "qwen3.5:9b").strip(),
         ollama_timeout=_float_env("OLLAMA_TIMEOUT", 240.0, 5.0, 1800.0),
