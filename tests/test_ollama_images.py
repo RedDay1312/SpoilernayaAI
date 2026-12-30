@@ -4,7 +4,7 @@ from core.ollama_client import OllamaClient
 
 
 def test_history_formatter_attaches_image_bytes_as_base64():
-    image_data = b"\\x89PNG\\r\\n\\x1a\\nexample"
+    image_data = b"\x89PNG\r\n\x1a\nexample"
     history = [{
         "role": "user",
         "username": "Аня",
@@ -15,7 +15,7 @@ def test_history_formatter_attaches_image_bytes_as_base64():
     formatted = OllamaClient._format_history(history)
 
     assert formatted[0]["role"] == "user"
-    assert formatted[0]["content"] == "[Участник: Аня]\\nЧто на фото?"
+    assert formatted[0]["content"] == "[Участник: Аня]\nЧто на фото?"
     assert formatted[0]["images"] == [base64.b64encode(image_data).decode("ascii")]
 
 
@@ -30,5 +30,5 @@ def test_history_formatter_keeps_text_only_messages_unchanged():
 
     assert formatted == [{
         "role": "user",
-        "content": "[Участник: Аня]\\nПривет",
+        "content": "[Участник: Аня]\nПривет",
     }]
