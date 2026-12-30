@@ -33,9 +33,12 @@ class OllamaClient:
                 payload = response.json()
             if not isinstance(payload, dict):
                 return False, "Ollama вернула некорректный список моделей."
+            model_items = payload.get("models", [])
+            if not isinstance(model_items, list):
+                return False, "Ollama вернула некорректный список моделей."
             models = {
                 str(item.get("name", "")).strip()
-                for item in payload.get("models", [])
+                for item in model_items
                 if isinstance(item, dict) and item.get("name")
             }
 
