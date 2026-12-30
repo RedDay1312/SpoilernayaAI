@@ -305,6 +305,7 @@ def build_bot():
 
         history = database.get_history(peer_id, settings.context_messages)
         memory_context = database.get_memory_context(peer_id)
+        generation_started = asyncio.get_running_loop().time()
         try:
             answer = await ollama.generate(history, memory_context)
         except OllamaError as exc:
@@ -316,6 +317,13 @@ def build_bot():
             await message.answer("Произошла внутренняя ошибка при генерации ответа.")
             return
 
+        generation_seconds = asyncio.get_running_loop().time() - generation_started
+        logger.info(
+            "Ollama generation completed: peer=%s duration=%.2fs output_chars=%s",
+            peer_id,
+            generation_seconds,
+            len(answer),
+        )
         database.add_assistant_message(peer_id, answer)
         chunks = split_vk_message(answer, settings.max_message_length)
         for index, chunk in enumerate(chunks):
