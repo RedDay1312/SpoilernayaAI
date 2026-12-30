@@ -52,3 +52,11 @@ def test_attribution_contains_source_and_license():
     assert "Author" in result.attribution
     assert "CC BY-SA 4.0" in result.attribution
     assert result.description_url in result.attribution
+
+def test_wikimedia_user_agent_identifies_project_and_contact_url():
+    from core.image_search import WikimediaImageSearch
+
+    user_agent = WikimediaImageSearch().headers["User-Agent"]
+    assert "SpoilernayaAI/1.1" in user_agent
+    assert "https://github.com/RedDay1312/SpoilernayaAI" in user_agent
+
