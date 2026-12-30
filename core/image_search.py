@@ -110,8 +110,15 @@ class WikimediaImageSearch:
 
     def __init__(self, timeout: float = 25.0) -> None:
         self.timeout = timeout
+        # Wikimedia requires an identifiable User-Agent with a contact URL.
+        # The repository URL is the project's public contact point.
         self.headers = {
-            "User-Agent": "SpoilernayaAI/1.0 (VK bot image search; Wikimedia Commons API)"
+            "User-Agent": (
+                "SpoilernayaAI/1.1 "
+                "(https://github.com/RedDay1312/SpoilernayaAI; "
+                "VK bot image search)"
+            ),
+            "Accept": "application/json",
         }
 
     async def search(
