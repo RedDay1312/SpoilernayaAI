@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import re
 import sys
 from typing import Iterable
@@ -63,10 +64,32 @@ def build_bot():
         num_predict=settings.ollama_num_predict,
     )
 
+    username_cache: dict[int, str] = {}
+
+    async def get_username(user_id: int) -> str:
+        if user_id in username_cache:
+            return username_cache[user_id]
+        try:
+            users = await bot.api.users.get(user_ids=[user_id])
+            if users:
+                user = users[0]
+                name = f"{user.first_name} {user.last_name}".strip()
+                if name:
+                    username_cache[user_id] = name
+                    return name
+        except Exception as exc:
+            logger.debug("Could not resolve VK user %s: %s", user_id, exc)
+        username_cache[user_id] = f"id{user_id}"
+        return username_cache[user_id]
+
     @bot.on.message()
     async def handle_message(message: Message):
-        peer_id = int(message.peer_id)
-        user_id = int(message.from_id)
+        raw_peer_id = getattr(message, "peer_id", None)
+        raw_user_id = getattr(message, "from_id", None)
+        if raw_peer_id is None or raw_user_id is None:
+            return
+        peer_id = int(raw_peer_id)
+        user_id = int(raw_user_id)
         message_id = int(message.id) if getattr(message, "id", None) else None
         text = visible_vk_text(str(message.text or "").strip())
 
@@ -78,15 +101,7 @@ def build_bot():
 
         # A user message is stored even when it is not addressed to the bot.
         # This lets Gemma see the full conversation, including other members.
-        username = f"id{user_id}"
-        try:
-            users = await bot.api.users.get(user_ids=[user_id])
-            if users:
-                username = " ".join(
-                    part for part in (users[0].first_name, users[0].last_name) if part
-                ) or username
-        except Exception as exc:
-            logger.debug("Could not resolve VK user %s: %s", user_id, exc)
+        username = await get_username(user_id)
 
         is_private = peer_id == user_id
         is_new = database.add_user_message(
@@ -133,7 +148,7 @@ def build_bot():
                 await bot.api.messages.send(
                     peer_id=peer_id,
                     message=chunk,
-                    random_id=0,
+                    random_id=random.randint(1, 2**31 - 1),
                 )
 
         logger.info(
