@@ -96,6 +96,13 @@ class ChatDatabase:
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
             )
             db.execute("""
+                CREATE TABLE IF NOT EXISTS chat_settings (
+                    peer_id INTEGER PRIMARY KEY,
+                    proactive_enabled INTEGER NOT NULL DEFAULT 0,
+                    updated_at REAL NOT NULL
+                )
+            """)
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS chat_memory (
                     peer_id INTEGER PRIMARY KEY,
                     summary TEXT NOT NULL DEFAULT '',
@@ -113,6 +120,24 @@ class ChatDatabase:
                     PRIMARY KEY(peer_id, user_id)
                 )
             """)
+
+    def set_proactive_enabled(self, peer_id: int, enabled: bool) -> None:
+        with self._lock, self._session() as db:
+            db.execute("""
+                INSERT INTO chat_settings(peer_id, proactive_enabled, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(peer_id) DO UPDATE SET
+                    proactive_enabled = excluded.proactive_enabled,
+                    updated_at = excluded.updated_at
+            """, (peer_id, int(enabled), time.time()))
+
+    def is_proactive_enabled(self, peer_id: int) -> bool:
+        with self._lock, self._session() as db:
+            row = db.execute(
+                "SELECT proactive_enabled FROM chat_settings WHERE peer_id = ?",
+                (peer_id,),
+            ).fetchone()
+        return bool(row["proactive_enabled"]) if row else False
 
     def add_user_message(
         self,
