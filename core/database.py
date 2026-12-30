@@ -49,10 +49,21 @@ class ChatDatabase:
                     created_at REAL NOT NULL
                 )
             """)
+            # Migrate databases created before event-level deduplication.
+            columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(messages)").fetchall()
+            }
+            if "event_key" not in columns:
+                db.execute("ALTER TABLE messages ADD COLUMN event_key TEXT")
             db.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS uq_vk_message
                 ON messages(peer_id, vk_message_id)
                 WHERE vk_message_id IS NOT NULL
+            """)
+            db.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_vk_event
+                ON messages(peer_id, event_key)
+                WHERE event_key IS NOT NULL
             """)
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
@@ -86,6 +97,7 @@ class ChatDatabase:
         username: str,
         content: str,
         vk_message_id: int | None,
+        event_key: str | None = None,
     ) -> bool:
         content = (content or "").strip()
         if not content:
@@ -93,9 +105,11 @@ class ChatDatabase:
         with self._lock, self._session() as db:
             cursor = db.execute("""
                 INSERT OR IGNORE INTO messages
-                (peer_id, vk_message_id, user_id, username, role, content, created_at)
-                VALUES (?, ?, ?, ?, 'user', ?, ?)
-            """, (peer_id, vk_message_id, user_id, username, content, time.time()))
+                (peer_id, vk_message_id, event_key, user_id, username, role, content, created_at)
+                VALUES (?, ?, ?, ?, ?, 'user', ?, ?)
+            """, (
+                peer_id, vk_message_id, event_key, user_id, username, content, time.time()
+            ))
             return cursor.rowcount == 1
 
     def add_assistant_message(self, peer_id: int, content: str) -> None:
