@@ -41,8 +41,8 @@ def test_more_without_previous_search_is_ignored():
 
 
 def test_image_mime_is_detected_by_signature():
-    assert _image_mime(b"\\xff\\xd8\\xff" + b"x") == "image/jpeg"
-    assert _image_mime(b"\\x89PNG\\r\\n\\x1a\\n" + b"x") == "image/png"
+    assert _image_mime(b"\xff\xd8\xff" + b"x") == "image/jpeg"
+    assert _image_mime(b"\x89PNG\r\n\x1a\n" + b"x") == "image/png"
     assert _image_mime(b"RIFFxxxxWEBP" + b"x") == "image/webp"
     assert _image_mime(b"not an image") is None
 
