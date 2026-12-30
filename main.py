@@ -6,7 +6,7 @@ import re
 import sys
 from typing import Iterable
 
-from vkbottle import Bot, Message
+from vkbottle.bot import Bot, Message
 
 from config import load_settings
 from core.database import ChatDatabase
@@ -50,6 +50,9 @@ def build_bot():
     configure_logging(settings.log_level)
     logger = logging.getLogger("spoilernaya")
 
+    from core.vkbottle_compat import rebuild_message_send_response_models
+
+    rebuild_message_send_response_models()
     bot = Bot(token=settings.vk_token)
     database = ChatDatabase(settings.database_path)
     ollama = OllamaClient(
@@ -145,20 +148,20 @@ def build_bot():
     return bot, ollama, logger
 
 
-async def main() -> None:
+def main() -> None:
     bot, ollama, logger = build_bot()
-    ok, detail = await ollama.healthcheck()
+    ok, detail = asyncio.run(ollama.healthcheck())
     if not ok:
         logger.error(detail)
         raise SystemExit(1)
     logger.info(detail)
     logger.info("SpoilernayaAI starting. Press Ctrl+C to stop.")
-    await bot.run_polling()
+    bot.run_forever()
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        main()
     except KeyboardInterrupt:
         print("\nSpoilernayaAI stopped.")
     except (ValueError, RuntimeError) as exc:
