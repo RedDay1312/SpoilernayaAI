@@ -343,6 +343,8 @@ def build_bot():
         pending_proactive_task = proactive_tasks.get(peer_id)
         if pending_proactive_task is not None and not pending_proactive_task.done():
             pending_proactive_task.cancel()
+        if peer_id != user_id:
+            schedule_proactive(peer_id)
         pending_memory_task = memory_refresh_tasks.get(peer_id)
         if pending_memory_task is not None and not pending_memory_task.done():
             pending_memory_task.cancel()
