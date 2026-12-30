@@ -201,13 +201,17 @@ class ChatDatabase:
                 placeholders = ",".join("?" for _ in message_ids)
                 image_rows = db.execute(f"""
                     SELECT message_id, mime_type, image_data
-                    FROM message_images
-                    WHERE message_id IN ({placeholders})
-                    ORDER BY message_id DESC, position ASC
-                    LIMIT ?
+                    FROM (
+                        SELECT message_id, position, mime_type, image_data
+                        FROM message_images
+                        WHERE message_id IN ({placeholders})
+                        ORDER BY message_id DESC, position ASC
+                        LIMIT ?
+                    )
+                    ORDER BY message_id ASC, position ASC
                 """, (*message_ids, image_limit)).fetchall()
                 by_id = {int(item["id"]): item for item in history}
-                for image in reversed(image_rows):
+                for image in image_rows:
                     by_id[int(image["message_id"])]["images"].append({
                         "mime_type": str(image["mime_type"]),
                         "data": bytes(image["image_data"]),
