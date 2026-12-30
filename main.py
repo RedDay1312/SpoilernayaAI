@@ -166,13 +166,6 @@ def build_bot():
             await message.answer("Контекст этой беседы очищен.")
             return
 
-        if not is_private and not is_directly_addressed(
-            message,
-            settings.vk_group_id,
-            settings.passive_reply_chance,
-        ):
-            return
-
         # Search is an explicit tool action; the language model never fabricates image URLs.
         image_request = parse_image_search_request(
             text,
@@ -229,6 +222,14 @@ def build_bot():
             except ImageSearchError as exc:
                 logger.warning("Image search failed for peer %s: %s", peer_id, exc)
                 await message.answer(f"Не удалось выполнить поиск изображений: {exc}")
+            return
+
+        # Normal chat replies still require a direct address in group conversations.
+        if not is_private and not is_directly_addressed(
+            message,
+            settings.vk_group_id,
+            settings.passive_reply_chance,
+        ):
             return
 
         # Refresh long-term memory only when enough older messages accumulated.
