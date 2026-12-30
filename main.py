@@ -5,7 +5,6 @@ import logging
 import random
 import re
 import sys
-from typing import Iterable
 
 from vkbottle.bot import Bot, Message
 
