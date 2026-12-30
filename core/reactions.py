@@ -36,7 +36,7 @@ def is_directly_addressed(
     if group_id and re.search(rf"\\[club{abs(int(group_id))}\\|", text, re.IGNORECASE):
         return True
 
-    if re.search(r"(?i)(?<!\\w)(спойлерная|spoilernaya)(?!\\w)", text):
+    if re.search(r"(?i)(?<!\w)(спойлерная|spoilernaya)(?!\w)", text):
         return True
 
     chance = min(1.0, max(0.0, float(passive_reply_chance)))
