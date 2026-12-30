@@ -58,8 +58,11 @@ class OllamaClient:
             return False, f"Не удалось подключиться к Ollama ({self.host}): {exc}"
 
     @staticmethod
-    def _format_history(history: list[dict]) -> list[dict[str, str]]:
-        messages: list[dict[str, str]] = []
+    def _format_history(history: list[dict]) -> list[dict]:
+        """Convert stored history to Ollama messages, retaining recent photo bytes."""
+        import base64
+
+        messages: list[dict] = []
         for item in history:
             role = item.get("role")
             content = str(item.get("content") or "").strip()
@@ -69,10 +72,18 @@ class OllamaClient:
                 messages.append({"role": "assistant", "content": content})
             elif role == "user":
                 username = str(item.get("username") or "Участник")
-                messages.append({
+                message = {
                     "role": "user",
-                    "content": f"[Участник: {username}]\n{content}",
-                })
+                    "content": f"[Участник: {username}]\\n{content}",
+                }
+                images = []
+                for image in item.get("images") or []:
+                    data = image.get("data") if isinstance(image, dict) else None
+                    if isinstance(data, bytes) and data:
+                        images.append(base64.b64encode(data).decode("ascii"))
+                if images:
+                    message["images"] = images
+                messages.append(message)
         return messages
 
     @staticmethod
