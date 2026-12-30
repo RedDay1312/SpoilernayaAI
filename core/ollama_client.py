@@ -184,10 +184,11 @@ class OllamaClient:
         history: list[dict],
         memory_context: dict | None = None,
     ) -> str:
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+        system_content = SYSTEM_PROMPT
         memory_message = self._memory_message(memory_context)
         if memory_message:
-            messages.append({"role": "system", "content": memory_message})
+            system_content += "\\n\\n" + memory_message
+        messages = [{"role": "system", "content": system_content}]
         messages.extend(self._format_history(history))
         if len(messages) == 1:
             raise OllamaError("История диалога пуста.")
