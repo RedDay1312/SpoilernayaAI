@@ -144,6 +144,9 @@ class OllamaClient:
                 {"role": "user", "content": prompt},
             ],
             "stream": False,
+            # Qwen 3.5 may spend the entire token budget on hidden reasoning.
+            # Ollama expects `think` at the top level, not inside `options`.
+            "think": False,
             "format": "json",
             "options": {"temperature": 0.1, "num_predict": 1200},
         }
@@ -197,6 +200,9 @@ class OllamaClient:
             "model": self.model,
             "messages": messages,
             "stream": False,
+            # Return a user-facing answer instead of consuming num_predict on
+            # the model's separate thinking channel.
+            "think": False,
             "options": {
                 "temperature": self.temperature,
                 "num_predict": self.num_predict,
