@@ -13,6 +13,7 @@ from core.database import ChatDatabase
 from core.ollama_client import OllamaClient, OllamaError
 from core.reactions import is_directly_addressed
 from core.vk_events import incoming_event_key
+from core.vk_images import download_message_photos, extract_photo_urls
 
 
 def configure_logging(level: str) -> None:
@@ -95,11 +96,29 @@ def build_bot():
         event_key = incoming_event_key(message)
         text = visible_vk_text(str(message.text or "").strip())
 
-        # Ignore service events, empty messages and all community messages.
-        if not text or user_id <= 0:
+        # Ignore service events and messages from communities, but accept photo-only messages.
+        if user_id <= 0:
             return
         if settings.allowed_peer_ids and peer_id not in settings.allowed_peer_ids:
             return
+
+        photo_urls = extract_photo_urls(message)
+        if not text and not photo_urls:
+            return
+        photos = await download_message_photos(message, logger)
+
+        # Keep the photo marker in text history and the actual image bytes in SQLite.
+        # This lets later messages refer to a picture even when the photo was sent
+        # several turns earlier.
+        stored_content = text
+        if photo_urls:
+            if not stored_content:
+                stored_content = "Пользователь отправил фотографию."
+            stored_content += (
+                f"\\n[Прикреплено фотографий: {len(photos)} из {len(photo_urls)} загружено.]"
+            )
+            if not photos:
+                stored_content += " Фото не удалось загрузить для визуального анализа."
 
         # A user message is stored even when it is not addressed to the bot.
         # This lets the model see the full conversation, including other members.
@@ -110,9 +129,10 @@ def build_bot():
             peer_id=peer_id,
             user_id=user_id,
             username=username,
-            content=text,
+            content=stored_content,
             vk_message_id=message_id,
             event_key=event_key,
+            images=photos,
         )
         if not is_new:
             logger.info(
