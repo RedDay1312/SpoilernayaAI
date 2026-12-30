@@ -134,7 +134,7 @@ class ChatDatabase:
             cutoff = db.execute("""
                 SELECT id FROM messages WHERE peer_id = ?
                 ORDER BY id DESC LIMIT 1 OFFSET ?
-            """, (peer_id, max(0, keep_recent - 1))).fetchone()
+            """, (peer_id, max(0, keep_recent))).fetchone()
             if cutoff is None:
                 return [], after_id
             cutoff_id = int(cutoff["id"])
