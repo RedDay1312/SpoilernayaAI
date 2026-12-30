@@ -68,7 +68,16 @@ def load_settings() -> Settings:
     if not token:
         raise ValueError("VK_TOKEN is missing. Put the community token in .env")
 
-    group_id = _int_env("VK_GROUP_ID", 0)
+    # Group ID is optional. When omitted, replies to community messages are
+    # detected by the negative VK from_id, while name mentions still work.
+    raw_group_id = os.getenv("VK_GROUP_ID", "").strip()
+    try:
+        group_id = int(raw_group_id) if raw_group_id else 0
+    except ValueError as exc:
+        raise ValueError(f"VK_GROUP_ID must be an integer, got {raw_group_id!r}") from exc
+    if group_id < 0:
+        raise ValueError("VK_GROUP_ID must be a positive integer without a minus sign")
+
     host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").strip().rstrip("/")
     if not host.startswith(("http://", "https://")):
         raise ValueError("OLLAMA_HOST must start with http:// or https://")
