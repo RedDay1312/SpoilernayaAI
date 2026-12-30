@@ -14,7 +14,7 @@ from core.database import ChatDatabase
 from core.image_search import (
     SEARCH_PAGE_SIZE,
     ImageSearchError,
-    WikimediaImageSearch,
+    OpenverseImageSearch,
     parse_image_search_request,
 )
 from core.ollama_client import OllamaClient, OllamaError
@@ -64,7 +64,7 @@ def build_bot():
     rebuild_message_send_response_models()
     bot = Bot(token=settings.vk_token)
     photo_uploader = PhotoMessageUploader(bot.api)
-    image_search = WikimediaImageSearch()
+    image_search = OpenverseImageSearch()
     # Keeps follow-up «ещё» searches separate for each conversation.
     last_image_search: dict[int, dict[str, int | str]] = {}
     database = ChatDatabase(settings.database_path)
