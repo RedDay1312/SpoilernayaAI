@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import sys
+from typing import Iterable
+
+from vkbottle import Bot, Message
+
+from config import load_settings
+from core.database import ChatDatabase
+from core.ollama_client import OllamaClient, OllamaError
+from core.reactions import is_directly_addressed
+
+
+def configure_logging(level: str) -> None:
+    logging.basicConfig(
+        level=getattr(logging, level, logging.INFO),
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+        handlers=[logging.StreamHandler(sys.stdout)],
+    )
+
+
+def split_vk_message(text: str, limit: int) -> list[str]:
+    """Split long model output without dropping text."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    chunks: list[str] = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit + 1)
+        if cut < limit // 2:
+            cut = text.rfind(" ", 0, limit + 1)
+        if cut < limit // 2:
+            cut = limit
+        chunks.append(text[:cut].strip())
+        text = text[cut:].strip()
+    if text:
+        chunks.append(text)
+    return chunks
+
+
+def visible_vk_text(text: str) -> str:
+    return re.sub(r"\[(?:id|club|public)\d+\|([^\]]+)\]", r"\1", text or "")
+
+
+def build_bot():
+    settings = load_settings()
+    configure_logging(settings.log_level)
+    logger = logging.getLogger("spoilernaya")
+
+    bot = Bot(token=settings.vk_token)
+    database = ChatDatabase(settings.database_path)
+    ollama = OllamaClient(
+        host=settings.ollama_host,
+        model=settings.ollama_model,
+        timeout=settings.ollama_timeout,
+        temperature=settings.ollama_temperature,
+        num_predict=settings.ollama_num_predict,
+    )
+
+    @bot.on.message()
+    async def handle_message(message: Message):
+        peer_id = int(message.peer_id)
+        user_id = int(message.from_id)
+        message_id = int(message.id) if getattr(message, "id", None) else None
+        text = visible_vk_text(str(message.text or "").strip())
+
+        # Ignore service events, empty messages and all community messages.
+        if not text or user_id <= 0:
+            return
+        if settings.allowed_peer_ids and peer_id not in settings.allowed_peer_ids:
+            return
+
+        # A user message is stored even when it is not addressed to the bot.
+        # This lets Gemma see the full conversation, including other members.
+        username = f"id{user_id}"
+        try:
+            users = await bot.api.users.get(user_ids=[user_id])
+            if users:
+                username = " ".join(
+                    part for part in (users[0].first_name, users[0].last_name) if part
+                ) or username
+        except Exception as exc:
+            logger.debug("Could not resolve VK user %s: %s", user_id, exc)
+
+        is_private = peer_id == user_id
+        is_new = database.add_user_message(
+            peer_id=peer_id,
+            user_id=user_id,
+            username=username,
+            content=text,
+            vk_message_id=message_id,
+        )
+        if not is_new:
+            logger.debug("Duplicate message ignored: peer=%s message=%s", peer_id, message_id)
+            return
+
+        if text.lower().strip() in {"/clear", "/очистить", "!clear", "!очистить"}:
+            database.clear_peer(peer_id)
+            await message.answer("Контекст этой беседы очищен.")
+            return
+
+        if not is_private and not is_directly_addressed(
+            message,
+            settings.vk_group_id,
+            settings.passive_reply_chance,
+        ):
+            return
+
+        history = database.get_history(peer_id, settings.context_messages)
+        try:
+            answer = await ollama.generate(history)
+        except OllamaError as exc:
+            logger.warning("Generation failed for peer %s: %s", peer_id, exc)
+            await message.answer(f"Не удалось получить ответ от модели: {exc}")
+            return
+        except Exception:
+            logger.exception("Unexpected generation error in peer %s", peer_id)
+            await message.answer("Произошла внутренняя ошибка при генерации ответа.")
+            return
+
+        database.add_assistant_message(peer_id, answer)
+        chunks = split_vk_message(answer, settings.max_message_length)
+        for index, chunk in enumerate(chunks):
+            if index == 0:
+                await message.answer(chunk)
+            else:
+                await bot.api.messages.send(
+                    peer_id=peer_id,
+                    message=chunk,
+                    random_id=0,
+                )
+
+        logger.info(
+            "Replied: peer=%s user=%s name=%s input_chars=%s output_chars=%s",
+            peer_id,
+            user_id,
+            username,
+            len(text),
+            len(answer),
+        )
+
+    return bot, ollama, logger
+
+
+async def main() -> None:
+    bot, ollama, logger = build_bot()
+    ok, detail = await ollama.healthcheck()
+    if not ok:
+        logger.error(detail)
+        raise SystemExit(1)
+    logger.info(detail)
+    logger.info("SpoilernayaAI starting. Press Ctrl+C to stop.")
+    await bot.run_polling()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nSpoilernayaAI stopped.")
+    except (ValueError, RuntimeError) as exc:
+        logging.getLogger("spoilernaya").error("%s", exc)
+        raise SystemExit(1)
