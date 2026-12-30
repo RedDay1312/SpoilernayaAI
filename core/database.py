@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,20 @@ class ChatDatabase:
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
 
+    @contextmanager
+    def _session(self):
+        db = self._connect()
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
     def _initialize(self) -> None:
-        with self._lock, self._connect() as db:
+        with self._lock, self._session() as db:
             db.execute(
                 """
                 CREATE TABLE IF NOT EXISTS messages (
@@ -60,7 +73,7 @@ class ChatDatabase:
         content = (content or "").strip()
         if not content:
             return False
-        with self._lock, self._connect() as db:
+        with self._lock, self._session() as db:
             cursor = db.execute(
                 """
                 INSERT OR IGNORE INTO messages
@@ -75,7 +88,7 @@ class ChatDatabase:
         content = (content or "").strip()
         if not content:
             return
-        with self._lock, self._connect() as db:
+        with self._lock, self._session() as db:
             db.execute(
                 """
                 INSERT INTO messages
@@ -86,7 +99,7 @@ class ChatDatabase:
             )
 
     def get_history(self, peer_id: int, limit: int = 24) -> list[dict[str, Any]]:
-        with self._lock, self._connect() as db:
+        with self._lock, self._session() as db:
             rows = db.execute(
                 """
                 SELECT user_id, username, role, content, created_at
@@ -100,12 +113,12 @@ class ChatDatabase:
         return [dict(row) for row in reversed(rows)]
 
     def clear_peer(self, peer_id: int) -> int:
-        with self._lock, self._connect() as db:
+        with self._lock, self._session() as db:
             cursor = db.execute("DELETE FROM messages WHERE peer_id = ?", (peer_id,))
             return cursor.rowcount
 
     def has_message(self, peer_id: int, vk_message_id: int) -> bool:
-        with self._lock, self._connect() as db:
+        with self._lock, self._session() as db:
             row = db.execute(
                 "SELECT 1 FROM messages WHERE peer_id = ? AND vk_message_id = ?",
                 (peer_id, vk_message_id),
