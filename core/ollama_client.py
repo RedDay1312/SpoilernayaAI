@@ -136,6 +136,15 @@ class OllamaClient:
                 f"{speaker}: {str(item.get('content') or '')[:MAX_MEMORY_MESSAGE_CHARS]}"
             )
 
+        bounded_memories = [
+            {
+                **item,
+                "memory": str(item.get("memory") or "")[:MAX_PARTICIPANT_MEMORY_CHARS],
+            }
+            for item in existing_user_memories[:MAX_PARTICIPANTS_IN_PROMPT]
+            if isinstance(item, dict)
+        ]
+
         prompt = (
             "Обнови долговременную память VK-бота по фрагменту переписки. "
             "Верни только валидный JSON указанной структуры: "
@@ -153,7 +162,7 @@ class OllamaClient:
             "5. Пиши компактно, на русском языке. Не выдумывай user_id.\n\n"
             f"ПРЕДЫДУЩЕЕ СОДЕРЖАНИЕ БЕСЕДЫ:\n{previous_summary or '(пока пусто)'}\n\n"
             f"УЖЕ ИЗВЕСТНЫЕ ФАКТЫ ОБ УЧАСТНИКАХ:\n"
-            f"{json.dumps(existing_user_memories, ensure_ascii=False)}\n\n"
+            f"{json.dumps(bounded_memories, ensure_ascii=False)}\n\n"
             f"НОВЫЕ СООБЩЕНИЯ:\n" + "\n".join(transcript)
         )
         payload = {
