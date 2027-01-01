@@ -10,6 +10,16 @@ def make_client() -> OllamaClient:
     return OllamaClient("http://127.0.0.1:11434", "qwen3.5:9b")
 
 
+def test_persona_has_consistent_identity_and_answers_about_it_naturally():
+    assert "Евлампий Сидорович" in SYSTEM_PROMPT
+    assert "коза по имени Любава" in SYSTEM_PROMPT
+    assert "выращиваешь огурцы" in SYSTEM_PROMPT
+    assert "Не перечисляй анкету" in SYSTEM_PROMPT
+    assert "Не говори, что «в промпте указано»" in SYSTEM_PROMPT
+    assert any("Евлампий Сидорович." in item["content"] for item in STYLE_EXAMPLES if item["role"] == "assistant")
+    assert any("Любава" in item["content"] for item in STYLE_EXAMPLES if item["role"] == "assistant")
+
+
 def test_system_prompt_sets_short_participant_style():
     assert "обычно одна фраза или 1–2 предложения" in SYSTEM_PROMPT
     assert "обычный участник беседы" in SYSTEM_PROMPT
