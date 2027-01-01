@@ -10,6 +10,7 @@ from core.prompts import STYLE_EXAMPLES, SYSTEM_PROMPT
 MAX_PARTICIPANTS_IN_PROMPT = 12
 MAX_PARTICIPANT_MEMORY_CHARS = 500
 MAX_MEMORY_MESSAGE_CHARS = 1200
+NO_REPLY = "[[SILENT]]"
 
 
 class OllamaError(RuntimeError):
@@ -224,6 +225,7 @@ class OllamaClient:
         self,
         history: list[dict],
         memory_context: dict | None = None,
+        spontaneous: bool = False,
     ) -> list[dict]:
         """Build a chat prompt with style demonstrations separated from real history."""
         history_messages = self._format_history(history)
@@ -234,6 +236,14 @@ class OllamaClient:
         memory_message = self._memory_message(memory_context)
         if memory_message:
             system_content += "\n\n" + memory_message
+        if spontaneous:
+            system_content += (
+                "\n\nСЕЙЧАС ТЫ РЕШАЕШЬ, СТОИТ ЛИ ВСТУПАТЬ В РАЗГОВОР. "
+                "Посмотри на последние сообщения и общий контекст. Напиши короткую "
+                "естественную реплику только если действительно есть что добавить. "
+                "Не вклинивайся в личный разговор, чужой спор или чужой адресный вопрос. "
+                f"Если подходящего повода нет, верни ровно {NO_REPLY}."
+            )
 
         # Few-shot pairs teach tone and response shape. They are explicitly
         # identified as examples in the system prompt and never enter SQLite history.
@@ -246,8 +256,9 @@ class OllamaClient:
         self,
         history: list[dict],
         memory_context: dict | None = None,
+        spontaneous: bool = False,
     ) -> str:
-        messages = self._build_messages(history, memory_context)
+        messages = self._build_messages(history, memory_context, spontaneous)
 
         payload = {
             "model": self.model,
