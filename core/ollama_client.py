@@ -129,7 +129,7 @@ class OllamaClient:
         for item in messages:
             role = item.get("role")
             if role == "assistant":
-                speaker = "SpoilernayaAI"
+                speaker = "Евлампий Сидорович"
             else:
                 speaker = str(item.get("username") or "Участник")
             transcript.append(
