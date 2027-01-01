@@ -237,7 +237,7 @@ class OllamaClient:
         if memory_message:
             system_content += "\n\n" + memory_message
         if spontaneous:
-            system_content += "\\n\\n" + SPONTANEOUS_PROMPT
+            system_content += "\n\n" + SPONTANEOUS_PROMPT
 
         # Few-shot pairs teach tone and response shape. They are explicitly
         # identified as examples in the system prompt and never enter SQLite history.
