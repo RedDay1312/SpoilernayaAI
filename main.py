@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import re
 import sys
 
@@ -344,8 +345,6 @@ def build_bot():
         # Memory summarization uses the same local model, so run it only after
         # sending the answer and after the conversation has been idle for 10 seconds.
         schedule_memory_refresh(peer_id)
-        if not is_private:
-            schedule_proactive(peer_id)
 
     return bot, ollama, logger
 
