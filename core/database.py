@@ -94,7 +94,8 @@ class ChatDatabase:
             )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
-            )            db.execute("""
+            )
+            db.execute("""
                 CREATE TABLE IF NOT EXISTS chat_memory (
                     peer_id INTEGER PRIMARY KEY,
                     summary TEXT NOT NULL DEFAULT '',
