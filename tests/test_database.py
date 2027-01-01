@@ -73,7 +73,11 @@ def test_long_term_memory_is_saved_and_scoped_to_chat(tmp_path):
     assert memory["through_message_id"] == 42
     assert memory["participants"][0]["user_id"] == 123
     assert "Unity" in memory["participants"][0]["memory"]
-    assert other_chat == {"summary": "", "participants": []}
+    assert other_chat == {
+        "summary": "",
+        "through_message_id": 0,
+        "participants": [],
+    }
 
 
 def test_clear_peer_also_clears_long_term_memory(tmp_path):
@@ -87,7 +91,11 @@ def test_clear_peer_also_clears_long_term_memory(tmp_path):
 
     db.clear_peer(500)
 
-    assert db.get_memory_context(500) == {"summary": "", "participants": []}
+    assert db.get_memory_context(500) == {
+        "summary": "",
+        "through_message_id": 0,
+        "participants": [],
+    }
 
 
 
