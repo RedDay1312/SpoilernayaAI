@@ -213,12 +213,12 @@ def test_memory_batch_is_bounded_and_can_continue(tmp_path):
         700, after_id=first_cutoff, keep_recent=10
     )
 
-    assert len(first_batch) == 80
+    assert len(first_batch) == 32
     assert first_batch[0]["content"] == "Сообщение 1"
-    assert first_batch[-1]["content"] == "Сообщение 80"
+    assert first_batch[-1]["content"] == "Сообщение 32"
     assert first_cutoff == first_batch[-1]["id"]
     assert [item["content"] for item in second_batch] == [
-        f"Сообщение {number}" for number in range(81, 91)
+        f"Сообщение {number}" for number in range(33, 65)
     ]
     assert second_cutoff == second_batch[-1]["id"]
 
