@@ -3,4 +3,3 @@ vkbottle-types==5.199.99.22
 httpx>=0.27,<1.0
 python-dotenv>=1.0,<2.0
 pytest>=8.0,<10.0
-pytest-asyncio>=0.23,<2.0
