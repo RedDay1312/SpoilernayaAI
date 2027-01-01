@@ -221,12 +221,12 @@ class OllamaClient:
         system_content = SYSTEM_PROMPT
         if extra_instruction:
             system_content += (
-                "\\n\\nДОПОЛНИТЕЛЬНАЯ ЗАДАЧА ДЛЯ ЭТОГО ОТВЕТА:\\n"
+                "\n\nДОПОЛНИТЕЛЬНАЯ ЗАДАЧА ДЛЯ ЭТОГО ОТВЕТА:\n"
                 + extra_instruction.strip()
             )
         memory_message = self._memory_message(memory_context)
         if memory_message:
-            system_content += "\\n\\n" + memory_message
+            system_content += "\n\n" + memory_message
 
         # Few-shot pairs teach tone and response shape. They are explicitly
         # identified as examples in the system prompt and never enter SQLite history.
