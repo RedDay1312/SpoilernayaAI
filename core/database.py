@@ -11,7 +11,7 @@ MAX_STORED_IMAGES_PER_CHAT = 4
 
 
 class ChatDatabase:
-    """Persistent conversation history and long-term memory, isolated by VK peer."""
+    """Persistent conversation history, isolated by VK peer."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = str(path)
@@ -98,7 +98,6 @@ class ChatDatabase:
             # Remove legacy long-term memory; recent messages remain as context.
             db.execute("DROP TABLE IF EXISTS chat_memory")
             db.execute("DROP TABLE IF EXISTS user_memory")
-            """)
 
     def add_user_message(
         self,
