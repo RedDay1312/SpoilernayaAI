@@ -6,17 +6,10 @@ import random
 import re
 import sys
 
-from vkbottle import PhotoMessageUploader
 from vkbottle.bot import Bot, Message
 
 from config import load_settings
 from core.database import ChatDatabase
-from core.image_search import (
-    SEARCH_PAGE_SIZE,
-    ImageSearchError,
-    OpenverseImageSearch,
-    parse_image_search_request,
-)
 from core.ollama_client import OllamaClient, OllamaError
 from core.reactions import is_directly_addressed
 from core.vk_events import incoming_event_key
@@ -69,10 +62,6 @@ def build_bot():
 
     rebuild_message_send_response_models()
     bot = Bot(token=settings.vk_token)
-    photo_uploader = PhotoMessageUploader(bot.api)
-    image_search = OpenverseImageSearch()
-    # Keeps follow-up «ещё» searches separate for each conversation.
-    last_image_search: dict[int, dict[str, int | str]] = {}
     database = ChatDatabase(settings.database_path)
     logger.info("SQLite database: %s", database.path)
     ollama = OllamaClient(
@@ -236,69 +225,10 @@ def build_bot():
             await message.answer("Контекст этой беседы очищен.")
             return
 
-        # Search is an explicit tool action; the language model never fabricates image URLs.
-        image_request = parse_image_search_request(
-            text,
-            last_image_search.get(peer_id),
-        )
-        if image_request is not None:
-            try:
-                results = await image_search.search(
-                    image_request.query,
-                    limit=3,
-                    offset=image_request.offset,
-                )
-                if not results:
-                    await message.answer(
-                        f"По запросу «{image_request.query}» подходящих изображений не нашёл."
-                    )
-                    return
-
-                attachments: list[str] = []
-                sent_attributions: list[str] = []
-                for result in results:
-                    try:
-                        image_bytes = await image_search.download(result)
-                        attachment = await photo_uploader.upload(
-                            file_source=image_bytes,
-                            peer_id=peer_id,
-                        )
-                        attachments.append(str(attachment))
-                        sent_attributions.append(result.attribution)
-                    except Exception:
-                        logger.exception(
-                            "Could not upload image result %r to VK", result.title
-                        )
-
-                last_image_search[peer_id] = {
-                    "query": image_request.query,
-                    "offset": image_request.offset + SEARCH_PAGE_SIZE,
-                }
-                if attachments:
-                    caption = (
-                        f"Нашёл изображения по запросу «{image_request.query}»."
-                        + "\n\n"
-                        + "\n".join(sent_attributions)
-                    )
-                    await message.answer(caption, attachment=",".join(attachments))
-                    logger.info(
-                        "Image search sent: peer=%s query=%r count=%s",
-                        peer_id, image_request.query, len(attachments),
-                    )
-                else:
-                    await message.answer(
-                        "Нашёл результаты, но ВКонтакте не удалось загрузить изображения."
-                    )
-            except ImageSearchError as exc:
-                logger.warning("Image search failed for peer %s: %s", peer_id, exc)
-                await message.answer(f"Не удалось выполнить поиск изображений: {exc}")
-            return
-
         # Normal chat replies still require a direct address in group conversations.
         if not is_private and not is_directly_addressed(
             message,
             settings.vk_group_id,
-            settings.passive_reply_chance,
         ):
             return
 
