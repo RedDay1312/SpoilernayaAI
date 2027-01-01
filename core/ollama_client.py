@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import httpx
 
-from core.prompts import SYSTEM_PROMPT
+from core.prompts import STYLE_EXAMPLES, SYSTEM_PROMPT
 
 
 class OllamaError(RuntimeError):
@@ -207,22 +207,41 @@ class OllamaClient:
                 })
         return {"chat_summary": summary[:6000], "user_memories": clean_memories}
 
+    def _build_messages(
+        self,
+        history: list[dict],
+        memory_context: dict | None = None,
+        extra_instruction: str | None = None,
+    ) -> list[dict]:
+        """Build a chat prompt with style demonstrations separated from real history."""
+        history_messages = self._format_history(history)
+        if not history_messages:
+            raise OllamaError("История диалога пуста.")
+
+        system_content = SYSTEM_PROMPT
+        if extra_instruction:
+            system_content += (
+                "\\n\\nДОПОЛНИТЕЛЬНАЯ ЗАДАЧА ДЛЯ ЭТОГО ОТВЕТА:\\n"
+                + extra_instruction.strip()
+            )
+        memory_message = self._memory_message(memory_context)
+        if memory_message:
+            system_content += "\\n\\n" + memory_message
+
+        # Few-shot pairs teach tone and response shape. They are explicitly
+        # identified as examples in the system prompt and never enter SQLite history.
+        messages = [{"role": "system", "content": system_content}]
+        messages.extend(dict(item) for item in STYLE_EXAMPLES)
+        messages.extend(history_messages)
+        return messages
+
     async def generate(
         self,
         history: list[dict],
         memory_context: dict | None = None,
         extra_instruction: str | None = None,
     ) -> str:
-        system_content = SYSTEM_PROMPT
-        if extra_instruction:
-            system_content += "\n\nДОПОЛНИТЕЛЬНАЯ ЗАДАЧА ДЛЯ ЭТОГО ОТВЕТА:\n" + extra_instruction.strip()
-        memory_message = self._memory_message(memory_context)
-        if memory_message:
-            system_content += "\n\n" + memory_message
-        messages = [{"role": "system", "content": system_content}]
-        messages.extend(self._format_history(history))
-        if len(messages) == 1:
-            raise OllamaError("История диалога пуста.")
+        messages = self._build_messages(history, memory_context, extra_instruction)
 
         payload = {
             "model": self.model,
