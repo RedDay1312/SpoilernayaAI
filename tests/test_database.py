@@ -70,6 +70,7 @@ def test_long_term_memory_is_saved_and_scoped_to_chat(tmp_path):
     other_chat = db.get_memory_context(600)
 
     assert memory["summary"] == "Обсуждали разработку игры."
+    assert memory["through_message_id"] == 42
     assert memory["participants"][0]["user_id"] == 123
     assert "Unity" in memory["participants"][0]["memory"]
     assert other_chat == {"summary": "", "participants": []}
@@ -187,3 +188,28 @@ def test_history_limits_number_of_images_but_keeps_latest_context(tmp_path):
     ]
     assert images == [b"image-4", b"image-5", b"image-6"]
 
+
+
+
+def test_memory_batch_is_bounded_and_can_continue(tmp_path):
+    db = ChatDatabase(tmp_path / "memory-batch.sqlite3")
+    for number in range(1, 101):
+        assert db.add_user_message(
+            700, number, f"Участник {number}", f"Сообщение {number}", number
+        )
+
+    first_batch, first_cutoff = db.get_memory_batch(
+        700, after_id=0, keep_recent=10
+    )
+    second_batch, second_cutoff = db.get_memory_batch(
+        700, after_id=first_cutoff, keep_recent=10
+    )
+
+    assert len(first_batch) == 80
+    assert first_batch[0]["content"] == "Сообщение 1"
+    assert first_batch[-1]["content"] == "Сообщение 80"
+    assert first_cutoff == first_batch[-1]["id"]
+    assert [item["content"] for item in second_batch] == [
+        f"Сообщение {number}" for number in range(81, 91)
+    ]
+    assert second_cutoff == second_batch[-1]["id"]
