@@ -11,9 +11,9 @@ def make_client() -> OllamaClient:
 
 
 def test_system_prompt_sets_natural_conversational_style():
-    assert "естественным современным русским" in SYSTEM_PROMPT
-    assert "Мат и грубые выражения допустимы" in SYSTEM_PROMPT
-    assert "не вставляй мат в каждую реплику" in SYSTEM_PROMPT
+    assert "обычно одна фраза или 1–2 предложения" in SYSTEM_PROMPT
+    assert "обычный участник беседы" in SYSTEM_PROMPT
+    assert "не отвечай на каждое сообщение" in SYSTEM_PROMPT
 
 
 def test_system_prompt_preserves_multi_user_attribution():
@@ -78,3 +78,26 @@ def test_build_messages_keeps_real_photo_payload_and_order():
 def test_build_messages_rejects_empty_real_history():
     with pytest.raises(OllamaError, match="История диалога пуста"):
         make_client()._build_messages([])
+
+
+
+def test_spontaneous_mode_allows_model_to_stay_silent():
+    history = [{
+        "role": "user",
+        "username": "Саша",
+        "content": "Продолжайте, я просто читаю.",
+    }]
+    messages = make_client()._build_messages(history, spontaneous=True)
+
+    assert "[[SILENT]]" in messages[0]["content"]
+
+
+def test_direct_reply_does_not_add_spontaneous_silence_instruction():
+    history = [{
+        "role": "user",
+        "username": "Саша",
+        "content": "Ответь мне.",
+    }]
+    messages = make_client()._build_messages(history)
+
+    assert "[[SILENT]]" not in messages[0]["content"]
