@@ -74,31 +74,25 @@ def build_bot():
 
     username_cache: dict[int, str] = {}
     memory_refresh_tasks: dict[int, asyncio.Task[None]] = {}
-    last_activity: dict[int, float] = {}
     async def refresh_memory_after_idle(peer_id: int) -> None:
         """Update long-term memory only after the current conversation becomes idle."""
-        loop = asyncio.get_running_loop()
         try:
-            # Give the conversation time to continue. A new message cancels this task.
-            while True:
-                remaining = 10.0 - (loop.time() - last_activity.get(peer_id, loop.time()))
-                if remaining <= 0:
-                    break
-                await asyncio.sleep(min(remaining, 2.0))
+            # The task is cancelled and restarted whenever a new message arrives.
+            await asyncio.sleep(10.0)
 
-            memory_state = database.get_memory_state(peer_id)
+            memory_context = database.get_memory_context(peer_id)
             memory_batch, memory_cutoff = database.get_memory_batch(
                 peer_id,
-                after_id=int(memory_state["through_message_id"]),
+                after_id=int(memory_context["through_message_id"]),
                 keep_recent=settings.context_messages,
             )
             if len(memory_batch) < 8:
                 return
 
             updated_memory = await ollama.update_memory(
-                previous_summary=str(memory_state["summary"]),
+                previous_summary=str(memory_context["summary"]),
                 messages=memory_batch,
-                existing_user_memories=database.get_user_memories(peer_id),
+                existing_user_memories=memory_context["participants"],
             )
             database.save_memory(
                 peer_id=peer_id,
@@ -215,7 +209,6 @@ def build_bot():
             )
             return
 
-        last_activity[peer_id] = asyncio.get_running_loop().time()
         pending_memory_task = memory_refresh_tasks.get(peer_id)
         if pending_memory_task is not None and not pending_memory_task.done():
             pending_memory_task.cancel()
@@ -230,6 +223,7 @@ def build_bot():
             message,
             settings.vk_group_id,
         ):
+            schedule_memory_refresh(peer_id)
             return
 
         history = database.get_history(peer_id, settings.context_messages)
@@ -240,10 +234,12 @@ def build_bot():
         except OllamaError as exc:
             logger.warning("Generation failed for peer %s: %s", peer_id, exc)
             await message.answer(f"Не удалось получить ответ от модели: {exc}")
+            schedule_memory_refresh(peer_id)
             return
         except Exception:
             logger.exception("Unexpected generation error in peer %s", peer_id)
             await message.answer("Произошла внутренняя ошибка при генерации ответа.")
+            schedule_memory_refresh(peer_id)
             return
 
         generation_seconds = asyncio.get_running_loop().time() - generation_started
