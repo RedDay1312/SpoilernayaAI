@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from core.ollama_client import OllamaClient, OllamaError
-from core.prompts import STYLE_EXAMPLES, SYSTEM_PROMPT
+from core.prompts import SPONTANEOUS_PROMPT, STYLE_EXAMPLES, SYSTEM_PROMPT
 
 
 def make_client() -> OllamaClient:
@@ -28,9 +28,9 @@ def test_system_prompt_discourages_repetition_and_hallucinations():
 
 
 def test_style_examples_are_two_balanced_pairs():
-    assert len(STYLE_EXAMPLES) == 4
+    assert len(STYLE_EXAMPLES) == 6
     assert [item["role"] for item in STYLE_EXAMPLES] == [
-        "user", "assistant", "user", "assistant"
+        "user", "assistant", "user", "assistant", "user", "assistant"
     ]
 
 
@@ -52,7 +52,7 @@ def test_build_messages_places_examples_before_real_history():
 
     assert messages[0]["role"] == "system"
     assert "Ранее обсуждали настройку бота." in messages[0]["content"]
-    assert messages[1:5] == STYLE_EXAMPLES
+    assert messages[1:1 + len(STYLE_EXAMPLES)] == STYLE_EXAMPLES
     assert messages[-1]["content"] == "[Участник: Саша]\nА теперь объясни короче."
 
 
@@ -68,7 +68,7 @@ def test_build_messages_keeps_real_photo_payload_and_order():
         {"role": "user", "username": "Саша", "content": "Какого он цвета?", "images": []},
     ]
     messages = make_client()._build_messages(history)
-    actual_history = messages[5:]
+    actual_history = messages[1 + len(STYLE_EXAMPLES):]
 
     assert [item["role"] for item in actual_history] == ["user", "assistant", "user"]
     assert actual_history[0]["images"] == ["aW1hZ2UtYnl0ZXM="]
@@ -89,6 +89,13 @@ def test_spontaneous_mode_allows_model_to_stay_silent():
     messages = make_client()._build_messages(history, spontaneous=True)
 
     assert "[[SILENT]]" in messages[0]["content"]
+
+
+def test_spontaneous_prompt_encourages_initiative_without_forcing_reply():
+    assert "Сначала ищи естественную зацепку" in SPONTANEOUS_PROMPT
+    assert "добавить собственное мнение" in SPONTANEOUS_PROMPT
+    assert "задать один конкретный вопрос" in SPONTANEOUS_PROMPT
+    assert "[[SILENT]]" in SPONTANEOUS_PROMPT
 
 
 def test_direct_reply_does_not_add_spontaneous_silence_instruction():
