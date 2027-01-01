@@ -57,7 +57,6 @@ class Settings:
     ollama_temperature: float
     ollama_num_predict: int
     context_messages: int
-    passive_reply_chance: float
     max_message_length: int
     database_path: Path
     log_level: str
@@ -98,7 +97,6 @@ def load_settings() -> Settings:
         ollama_temperature=_float_env("OLLAMA_TEMPERATURE", 0.7, 0.0, 2.0),
         ollama_num_predict=_int_env("OLLAMA_NUM_PREDICT", 700),
         context_messages=_int_env("CONTEXT_MESSAGES", 24),
-        passive_reply_chance=_float_env("PASSIVE_REPLY_CHANCE", 0.0, 0.0, 1.0),
         max_message_length=_int_env("MAX_MESSAGE_LENGTH", 3500),
         database_path=database_path,
         log_level=os.getenv("LOG_LEVEL", "INFO").upper(),
