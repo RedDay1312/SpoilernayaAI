@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import json
+
 import httpx
 
 from core.prompts import STYLE_EXAMPLES, SYSTEM_PROMPT
@@ -60,8 +62,6 @@ class OllamaClient:
     @staticmethod
     def _format_history(history: list[dict]) -> list[dict]:
         """Convert stored history to Ollama messages, retaining recent photo bytes."""
-        import base64
-
         messages: list[dict] = []
         for item in history:
             role = item.get("role")
@@ -211,7 +211,6 @@ class OllamaClient:
         self,
         history: list[dict],
         memory_context: dict | None = None,
-        extra_instruction: str | None = None,
     ) -> list[dict]:
         """Build a chat prompt with style demonstrations separated from real history."""
         history_messages = self._format_history(history)
@@ -219,11 +218,6 @@ class OllamaClient:
             raise OllamaError("История диалога пуста.")
 
         system_content = SYSTEM_PROMPT
-        if extra_instruction:
-            system_content += (
-                "\n\nДОПОЛНИТЕЛЬНАЯ ЗАДАЧА ДЛЯ ЭТОГО ОТВЕТА:\n"
-                + extra_instruction.strip()
-            )
         memory_message = self._memory_message(memory_context)
         if memory_message:
             system_content += "\n\n" + memory_message
@@ -239,9 +233,8 @@ class OllamaClient:
         self,
         history: list[dict],
         memory_context: dict | None = None,
-        extra_instruction: str | None = None,
     ) -> str:
-        messages = self._build_messages(history, memory_context, extra_instruction)
+        messages = self._build_messages(history, memory_context)
 
         payload = {
             "model": self.model,
