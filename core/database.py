@@ -94,24 +94,7 @@ class ChatDatabase:
             )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
-            )
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS chat_settings (
-                    peer_id INTEGER PRIMARY KEY,
-                    proactive_enabled INTEGER NOT NULL DEFAULT 0,
-                    daily_date TEXT NOT NULL DEFAULT '',
-                    daily_count INTEGER NOT NULL DEFAULT 0,
-                    updated_at REAL NOT NULL
-                )
-            """)
-            setting_columns = {
-                row["name"] for row in db.execute("PRAGMA table_info(chat_settings)").fetchall()
-            }
-            if "daily_date" not in setting_columns:
-                db.execute("ALTER TABLE chat_settings ADD COLUMN daily_date TEXT NOT NULL DEFAULT ''")
-            if "daily_count" not in setting_columns:
-                db.execute("ALTER TABLE chat_settings ADD COLUMN daily_count INTEGER NOT NULL DEFAULT 0")
-            db.execute("""
+            )            db.execute("""
                 CREATE TABLE IF NOT EXISTS chat_memory (
                     peer_id INTEGER PRIMARY KEY,
                     summary TEXT NOT NULL DEFAULT '',
@@ -129,51 +112,6 @@ class ChatDatabase:
                     PRIMARY KEY(peer_id, user_id)
                 )
             """)
-
-    def set_proactive_enabled(self, peer_id: int, enabled: bool) -> None:
-        with self._lock, self._session() as db:
-            db.execute("""
-                INSERT INTO chat_settings(peer_id, proactive_enabled, updated_at)
-                VALUES (?, ?, ?)
-                ON CONFLICT(peer_id) DO UPDATE SET
-                    proactive_enabled = excluded.proactive_enabled,
-                    updated_at = excluded.updated_at
-            """, (peer_id, int(enabled), time.time()))
-
-    def is_proactive_enabled(self, peer_id: int) -> bool:
-        with self._lock, self._session() as db:
-            row = db.execute(
-                "SELECT proactive_enabled FROM chat_settings WHERE peer_id = ?",
-                (peer_id,),
-            ).fetchone()
-        return bool(row["proactive_enabled"]) if row else False
-
-    def get_proactive_daily_count(self, peer_id: int, day_key: str) -> int:
-        with self._lock, self._session() as db:
-            row = db.execute(
-                "SELECT daily_date, daily_count FROM chat_settings WHERE peer_id = ?",
-                (peer_id,),
-            ).fetchone()
-            if row is None:
-                return 0
-            if row["daily_date"] != day_key:
-                db.execute(
-                    "UPDATE chat_settings SET daily_date = ?, daily_count = 0, updated_at = ? "
-                    "WHERE peer_id = ?",
-                    (day_key, time.time(), peer_id),
-                )
-                return 0
-            return int(row["daily_count"])
-
-    def increment_proactive_daily_count(self, peer_id: int, day_key: str) -> None:
-        with self._lock, self._session() as db:
-            db.execute(
-                "UPDATE chat_settings SET daily_count = "
-                "CASE WHEN daily_date = ? THEN daily_count + 1 ELSE 1 END, "
-                "daily_date = ?, updated_at = ? WHERE peer_id = ?",
-                (day_key, day_key, time.time(), peer_id),
-            )
-
     def add_user_message(
         self,
         peer_id: int,
