@@ -92,7 +92,7 @@ def load_settings() -> Settings:
         vk_group_id=group_id,
         allowed_peer_ids=_peer_ids(),
         ollama_host=host,
-        ollama_model=os.getenv("OLLAMA_MODEL", "qwen3.5:9b").strip(),
+        ollama_model=os.getenv("OLLAMA_MODEL", "hf.co/limloop/MN-12B-Faun-RP-RU-GGUF:Q4_K_M").strip(),
         ollama_timeout=_float_env("OLLAMA_TIMEOUT", 240.0, 5.0, 1800.0),
         ollama_temperature=_float_env("OLLAMA_TEMPERATURE", 0.7, 0.0, 2.0),
         ollama_num_predict=_int_env("OLLAMA_NUM_PREDICT", 700),
