@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 MAX_STORED_IMAGES_PER_CHAT = 4
+MAX_PARTICIPANT_MEMORIES_IN_CONTEXT = 12
+MAX_MEMORY_BATCH_MESSAGES = 32
 
 
 class ChatDatabase:
@@ -113,6 +115,7 @@ class ChatDatabase:
                     PRIMARY KEY(peer_id, user_id)
                 )
             """)
+
     def add_user_message(
         self,
         peer_id: int,
@@ -236,8 +239,8 @@ class ChatDatabase:
             ).fetchone()
             participants = db.execute("""
                 SELECT user_id, username, memory FROM user_memory
-                WHERE peer_id = ? ORDER BY username COLLATE NOCASE
-            """, (peer_id,)).fetchall()
+                WHERE peer_id = ? ORDER BY updated_at DESC LIMIT ?
+            """, (peer_id, MAX_PARTICIPANT_MEMORIES_IN_CONTEXT)).fetchall()
 
         return {
             "summary": state["summary"] if state else "",
@@ -246,7 +249,8 @@ class ChatDatabase:
         }
 
     def get_memory_batch(
-        self, peer_id: int, after_id: int, keep_recent: int, limit: int = 80
+        self, peer_id: int, after_id: int, keep_recent: int,
+        limit: int = MAX_MEMORY_BATCH_MESSAGES
     ) -> tuple[list[dict[str, Any]], int]:
         """Get a bounded batch of old messages, leaving the newest N untouched."""
         with self._lock, self._session() as db:
