@@ -31,6 +31,7 @@ class OllamaClient:
         self.timeout = timeout
         self.temperature = temperature
         self.num_predict = num_predict
+        self.supports_vision = "mn-12b-faun-rp-ru" not in model.lower()
 
     async def healthcheck(self) -> tuple[bool, str]:
         try:
@@ -65,7 +66,7 @@ class OllamaClient:
             return False, f"Не удалось подключиться к Ollama ({self.host}): {exc}"
 
     @staticmethod
-    def _format_history(history: list[dict]) -> list[dict]:
+    def _format_history(history: list[dict], include_images: bool = True) -> list[dict]:
         """Convert stored history to Ollama messages, retaining recent photo bytes."""
         messages: list[dict] = []
         for item in history:
@@ -81,13 +82,21 @@ class OllamaClient:
                     "role": "user",
                     "content": f"[Участник: {username}]\n{content}",
                 }
-                images = []
-                for image in item.get("images") or []:
-                    data = image.get("data") if isinstance(image, dict) else None
-                    if isinstance(data, bytes) and data:
-                        images.append(base64.b64encode(data).decode("ascii"))
-                if images:
-                    message["images"] = images
+                stored_images = item.get("images") or []
+                if stored_images and not include_images:
+                    message["content"] += (
+                        "\n[К сообщению прикреплено фото, но текущая модель не поддерживает "
+                        "анализ изображений. Не описывай его содержимое и честно скажи, "
+                        "что не можешь рассмотреть фотографию.]"
+                    )
+                elif include_images:
+                    images = []
+                    for image in stored_images:
+                        data = image.get("data") if isinstance(image, dict) else None
+                        if isinstance(data, bytes) and data:
+                            images.append(base64.b64encode(data).decode("ascii"))
+                    if images:
+                        message["images"] = images
                 messages.append(message)
         return messages
 
@@ -228,7 +237,7 @@ class OllamaClient:
         spontaneous: bool = False,
     ) -> list[dict]:
         """Build a chat prompt with style demonstrations separated from real history."""
-        history_messages = self._format_history(history)
+        history_messages = self._format_history(history, include_images=self.supports_vision)
         if not history_messages:
             raise OllamaError("История диалога пуста.")
 
