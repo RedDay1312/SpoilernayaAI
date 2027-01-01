@@ -74,6 +74,7 @@ def build_bot():
 
     username_cache: dict[int, str] = {}
     memory_refresh_tasks: dict[int, asyncio.Task[None]] = {}
+
     async def refresh_memory_after_idle(peer_id: int) -> None:
         """Update long-term memory only after the current conversation becomes idle."""
         try:
@@ -117,7 +118,7 @@ def build_bot():
     def schedule_memory_refresh(peer_id: int) -> None:
         current = memory_refresh_tasks.get(peer_id)
         if current is not None and not current.done():
-            return
+            current.cancel()
         task = asyncio.create_task(refresh_memory_after_idle(peer_id))
         memory_refresh_tasks[peer_id] = task
 
