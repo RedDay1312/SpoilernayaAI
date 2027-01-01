@@ -19,7 +19,6 @@ class ChatDatabase:
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=15)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
 
@@ -37,6 +36,7 @@ class ChatDatabase:
 
     def _initialize(self) -> None:
         with self._lock, self._session() as db:
+            db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -88,10 +88,8 @@ class ChatDatabase:
                     UNIQUE(message_id, position)
                 )
             """)
-            db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_message_images_message "
-                "ON message_images(message_id, position)"
-            )
+            # The UNIQUE(message_id, position) constraint already creates this index.
+            db.execute("DROP INDEX IF EXISTS idx_message_images_message")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
             )
@@ -129,10 +127,6 @@ class ChatDatabase:
         with self._lock, self._session() as db:
             if event_key is not None:
                 now = time.time()
-                db.execute(
-                    "DELETE FROM processed_vk_events WHERE created_at < ?",
-                    (now - 30 * 24 * 60 * 60,),
-                )
                 event_cursor = db.execute("""
                     INSERT OR IGNORE INTO processed_vk_events(peer_id, event_key, created_at)
                     VALUES (?, ?, ?)
@@ -217,18 +211,28 @@ class ChatDatabase:
                     })
         return history
 
-    def get_memory_state(self, peer_id: int) -> dict[str, Any]:
+    def get_memory_context(self, peer_id: int) -> dict[str, Any]:
+        """Read the chat summary and participant memories in one SQLite session."""
         with self._lock, self._session() as db:
-            row = db.execute(
+            state = db.execute(
                 "SELECT summary, through_message_id FROM chat_memory WHERE peer_id = ?",
                 (peer_id,),
             ).fetchone()
-        return dict(row) if row else {"summary": "", "through_message_id": 0}
+            participants = db.execute("""
+                SELECT user_id, username, memory FROM user_memory
+                WHERE peer_id = ? ORDER BY username COLLATE NOCASE
+            """, (peer_id,)).fetchall()
+
+        return {
+            "summary": state["summary"] if state else "",
+            "through_message_id": int(state["through_message_id"]) if state else 0,
+            "participants": [dict(row) for row in participants],
+        }
 
     def get_memory_batch(
-        self, peer_id: int, after_id: int, keep_recent: int
+        self, peer_id: int, after_id: int, keep_recent: int, limit: int = 80
     ) -> tuple[list[dict[str, Any]], int]:
-        """Get unsummarized older messages, keeping the newest N out of the summary."""
+        """Get a bounded batch of old messages, leaving the newest N untouched."""
         with self._lock, self._session() as db:
             cutoff = db.execute("""
                 SELECT id FROM messages WHERE peer_id = ?
@@ -236,22 +240,17 @@ class ChatDatabase:
             """, (peer_id, max(0, keep_recent))).fetchone()
             if cutoff is None:
                 return [], after_id
-            cutoff_id = int(cutoff["id"])
+
             rows = db.execute("""
                 SELECT id, user_id, username, role, content, created_at
                 FROM messages
                 WHERE peer_id = ? AND id > ? AND id <= ?
                 ORDER BY id ASC
-            """, (peer_id, after_id, cutoff_id)).fetchall()
-        return [dict(row) for row in rows], cutoff_id
+                LIMIT ?
+            """, (peer_id, after_id, int(cutoff["id"]), max(1, limit))).fetchall()
 
-    def get_user_memories(self, peer_id: int) -> list[dict[str, Any]]:
-        with self._lock, self._session() as db:
-            rows = db.execute("""
-                SELECT user_id, username, memory FROM user_memory
-                WHERE peer_id = ? ORDER BY username COLLATE NOCASE
-            """, (peer_id,)).fetchall()
-        return [dict(row) for row in rows]
+        batch = [dict(row) for row in rows]
+        return batch, int(batch[-1]["id"]) if batch else after_id
 
     def save_memory(
         self,
@@ -288,13 +287,6 @@ class ChatDatabase:
                         updated_at = excluded.updated_at
                 """, (peer_id, user_id, username, memory, now))
 
-    def get_memory_context(self, peer_id: int) -> dict[str, Any]:
-        state = self.get_memory_state(peer_id)
-        return {
-            "summary": state["summary"],
-            "participants": self.get_user_memories(peer_id),
-        }
-
     def clear_peer(self, peer_id: int) -> int:
         with self._lock, self._session() as db:
             cursor = db.execute("DELETE FROM messages WHERE peer_id = ?", (peer_id,))
@@ -302,10 +294,3 @@ class ChatDatabase:
             db.execute("DELETE FROM user_memory WHERE peer_id = ?", (peer_id,))
             return cursor.rowcount
 
-    def has_message(self, peer_id: int, vk_message_id: int) -> bool:
-        with self._lock, self._session() as db:
-            row = db.execute(
-                "SELECT 1 FROM messages WHERE peer_id = ? AND vk_message_id = ?",
-                (peer_id, vk_message_id),
-            ).fetchone()
-        return row is not None
