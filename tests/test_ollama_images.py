@@ -1,6 +1,7 @@
 import base64
 
 from core.ollama_client import OllamaClient
+from core.prompts import STYLE_EXAMPLES
 
 
 def test_history_formatter_attaches_image_bytes_as_base64():
@@ -33,7 +34,7 @@ def test_faun_model_does_not_receive_unsupported_image_payloads():
     }]
 
     formatted = client._build_messages(history)
-    user_message = formatted[1 + len(__import__("core.prompts", fromlist=["STYLE_EXAMPLES"]).STYLE_EXAMPLES)]
+    user_message = formatted[1 + len(STYLE_EXAMPLES)]
 
     assert client.supports_vision is False
     assert "images" not in user_message
