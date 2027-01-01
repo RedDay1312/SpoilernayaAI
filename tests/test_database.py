@@ -221,3 +221,31 @@ def test_memory_batch_is_bounded_and_can_continue(tmp_path):
         f"Сообщение {number}" for number in range(81, 91)
     ]
     assert second_cutoff == second_batch[-1]["id"]
+
+
+
+def test_database_keeps_only_the_four_latest_images_per_chat(tmp_path):
+    db = ChatDatabase(tmp_path / "image-retention.sqlite3")
+    for number in range(1, 8):
+        assert db.add_user_message(
+            800,
+            number,
+            "Аня",
+            f"Фото {number}",
+            number,
+            images=[{
+                "mime_type": "image/jpeg",
+                "data": f"image-{number}".encode(),
+            }],
+        )
+
+    history = db.get_history(800, limit=24, image_limit=10)
+    stored_images = [
+        item["images"][0]["data"]
+        for item in history
+        if item["images"]
+    ]
+
+    assert stored_images == [
+        b"image-4", b"image-5", b"image-6", b"image-7"
+    ]
