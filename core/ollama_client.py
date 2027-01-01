@@ -7,6 +7,10 @@ import httpx
 
 from core.prompts import STYLE_EXAMPLES, SYSTEM_PROMPT
 
+MAX_PARTICIPANTS_IN_PROMPT = 12
+MAX_PARTICIPANT_MEMORY_CHARS = 500
+MAX_MEMORY_MESSAGE_CHARS = 1200
+
 
 class OllamaError(RuntimeError):
     pass
@@ -97,9 +101,9 @@ class OllamaClient:
         participants = memory_context.get("participants") or []
         if participants:
             lines = []
-            for item in participants:
+            for item in participants[:MAX_PARTICIPANTS_IN_PROMPT]:
                 name = str(item.get("username") or f"id{item.get('user_id', '?')}")
-                facts = str(item.get("memory") or "").strip()
+                facts = str(item.get("memory") or "").strip()[:MAX_PARTICIPANT_MEMORY_CHARS]
                 if facts:
                     lines.append(f"- {name} (VK ID {item.get('user_id')}): {facts}")
             if lines:
@@ -129,7 +133,7 @@ class OllamaClient:
                 speaker = str(item.get("username") or "Участник")
             transcript.append(
                 f"[message_id={item.get('id')}; user_id={item.get('user_id')}] "
-                f"{speaker}: {str(item.get('content') or '')}"
+                f"{speaker}: {str(item.get('content') or '')[:MAX_MEMORY_MESSAGE_CHARS]}"
             )
 
         prompt = (
