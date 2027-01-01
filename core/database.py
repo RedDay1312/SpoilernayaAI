@@ -8,8 +8,6 @@ from pathlib import Path
 from typing import Any
 
 MAX_STORED_IMAGES_PER_CHAT = 4
-MAX_PARTICIPANT_MEMORIES_IN_CONTEXT = 12
-MAX_MEMORY_BATCH_MESSAGES = 32
 
 
 class ChatDatabase:
@@ -97,23 +95,9 @@ class ChatDatabase:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_peer_id ON messages(peer_id, id)"
             )
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS chat_memory (
-                    peer_id INTEGER PRIMARY KEY,
-                    summary TEXT NOT NULL DEFAULT '',
-                    through_message_id INTEGER NOT NULL DEFAULT 0,
-                    updated_at REAL NOT NULL
-                )
-            """)
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS user_memory (
-                    peer_id INTEGER NOT NULL,
-                    user_id INTEGER NOT NULL,
-                    username TEXT NOT NULL,
-                    memory TEXT NOT NULL,
-                    updated_at REAL NOT NULL,
-                    PRIMARY KEY(peer_id, user_id)
-                )
+            # Remove legacy long-term memory; recent messages remain as context.
+            db.execute("DROP TABLE IF EXISTS chat_memory")
+            db.execute("DROP TABLE IF EXISTS user_memory")
             """)
 
     def add_user_message(
@@ -230,87 +214,8 @@ class ChatDatabase:
                     })
         return history
 
-    def get_memory_context(self, peer_id: int) -> dict[str, Any]:
-        """Read the chat summary and participant memories in one SQLite session."""
-        with self._lock, self._session() as db:
-            state = db.execute(
-                "SELECT summary, through_message_id FROM chat_memory WHERE peer_id = ?",
-                (peer_id,),
-            ).fetchone()
-            participants = db.execute("""
-                SELECT user_id, username, memory FROM user_memory
-                WHERE peer_id = ? ORDER BY updated_at DESC LIMIT ?
-            """, (peer_id, MAX_PARTICIPANT_MEMORIES_IN_CONTEXT)).fetchall()
-
-        return {
-            "summary": state["summary"] if state else "",
-            "through_message_id": int(state["through_message_id"]) if state else 0,
-            "participants": [dict(row) for row in participants],
-        }
-
-    def get_memory_batch(
-        self, peer_id: int, after_id: int, keep_recent: int,
-        limit: int = MAX_MEMORY_BATCH_MESSAGES
-    ) -> tuple[list[dict[str, Any]], int]:
-        """Get a bounded batch of old messages, leaving the newest N untouched."""
-        with self._lock, self._session() as db:
-            cutoff = db.execute("""
-                SELECT id FROM messages WHERE peer_id = ?
-                ORDER BY id DESC LIMIT 1 OFFSET ?
-            """, (peer_id, max(0, keep_recent))).fetchone()
-            if cutoff is None:
-                return [], after_id
-
-            rows = db.execute("""
-                SELECT id, user_id, username, role, content, created_at
-                FROM messages
-                WHERE peer_id = ? AND id > ? AND id <= ?
-                ORDER BY id ASC
-                LIMIT ?
-            """, (peer_id, after_id, int(cutoff["id"]), max(1, limit))).fetchall()
-
-        batch = [dict(row) for row in rows]
-        return batch, int(batch[-1]["id"]) if batch else after_id
-
-    def save_memory(
-        self,
-        peer_id: int,
-        summary: str,
-        through_message_id: int,
-        user_memories: list[dict[str, Any]],
-    ) -> None:
-        now = time.time()
-        with self._lock, self._session() as db:
-            db.execute("""
-                INSERT INTO chat_memory(peer_id, summary, through_message_id, updated_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(peer_id) DO UPDATE SET
-                    summary = excluded.summary,
-                    through_message_id = excluded.through_message_id,
-                    updated_at = excluded.updated_at
-            """, (peer_id, summary.strip(), through_message_id, now))
-            for item in user_memories:
-                try:
-                    user_id = int(item["user_id"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-                memory = str(item.get("memory") or "").strip()
-                username = str(item.get("username") or f"id{user_id}").strip()
-                if not memory:
-                    continue
-                db.execute("""
-                    INSERT INTO user_memory(peer_id, user_id, username, memory, updated_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(peer_id, user_id) DO UPDATE SET
-                        username = excluded.username,
-                        memory = excluded.memory,
-                        updated_at = excluded.updated_at
-                """, (peer_id, user_id, username, memory, now))
-
     def clear_peer(self, peer_id: int) -> int:
         with self._lock, self._session() as db:
             cursor = db.execute("DELETE FROM messages WHERE peer_id = ?", (peer_id,))
-            db.execute("DELETE FROM chat_memory WHERE peer_id = ?", (peer_id,))
-            db.execute("DELETE FROM user_memory WHERE peer_id = ?", (peer_id,))
             return cursor.rowcount
 

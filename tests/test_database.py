@@ -1,3 +1,5 @@
+import sqlite3
+
 from core.database import ChatDatabase
 
 
@@ -37,65 +39,6 @@ def test_clear_peer_does_not_clear_other_chats(tmp_path):
     assert db.get_history(100) == []
     assert len(db.get_history(200)) == 1
 
-
-def test_memory_batch_keeps_recent_messages_out_of_summary(tmp_path):
-    db = ChatDatabase(tmp_path / "test.sqlite3")
-    for number in range(1, 31):
-        assert db.add_user_message(
-            500, number, f"Участник {number}", f"Сообщение {number}", number
-        )
-
-    batch, cutoff = db.get_memory_batch(500, after_id=0, keep_recent=10)
-
-    assert len(batch) == 20
-    assert batch[0]["content"] == "Сообщение 1"
-    assert batch[-1]["content"] == "Сообщение 20"
-    assert cutoff == batch[-1]["id"]
-
-
-def test_long_term_memory_is_saved_and_scoped_to_chat(tmp_path):
-    db = ChatDatabase(tmp_path / "test.sqlite3")
-    db.save_memory(
-        peer_id=500,
-        summary="Обсуждали разработку игры.",
-        through_message_id=42,
-        user_memories=[{
-            "user_id": 123,
-            "username": "Аня",
-            "memory": "Разрабатывает игру на Unity.",
-        }],
-    )
-
-    memory = db.get_memory_context(500)
-    other_chat = db.get_memory_context(600)
-
-    assert memory["summary"] == "Обсуждали разработку игры."
-    assert memory["through_message_id"] == 42
-    assert memory["participants"][0]["user_id"] == 123
-    assert "Unity" in memory["participants"][0]["memory"]
-    assert other_chat == {
-        "summary": "",
-        "through_message_id": 0,
-        "participants": [],
-    }
-
-
-def test_clear_peer_also_clears_long_term_memory(tmp_path):
-    db = ChatDatabase(tmp_path / "test.sqlite3")
-    db.add_user_message(500, 123, "Аня", "Привет", 1)
-    db.save_memory(500, "Старый контекст", 10, [{
-        "user_id": 123,
-        "username": "Аня",
-        "memory": "Любит Python.",
-    }])
-
-    db.clear_peer(500)
-
-    assert db.get_memory_context(500) == {
-        "summary": "",
-        "through_message_id": 0,
-        "participants": [],
-    }
 
 
 
@@ -199,29 +142,6 @@ def test_history_limits_number_of_images_but_keeps_latest_context(tmp_path):
 
 
 
-def test_memory_batch_is_bounded_and_can_continue(tmp_path):
-    db = ChatDatabase(tmp_path / "memory-batch.sqlite3")
-    for number in range(1, 101):
-        assert db.add_user_message(
-            700, number, f"Участник {number}", f"Сообщение {number}", number
-        )
-
-    first_batch, first_cutoff = db.get_memory_batch(
-        700, after_id=0, keep_recent=10
-    )
-    second_batch, second_cutoff = db.get_memory_batch(
-        700, after_id=first_cutoff, keep_recent=10
-    )
-
-    assert len(first_batch) == 32
-    assert first_batch[0]["content"] == "Сообщение 1"
-    assert first_batch[-1]["content"] == "Сообщение 32"
-    assert first_cutoff == first_batch[-1]["id"]
-    assert [item["content"] for item in second_batch] == [
-        f"Сообщение {number}" for number in range(33, 65)
-    ]
-    assert second_cutoff == second_batch[-1]["id"]
-
 
 
 def test_database_keeps_only_the_four_latest_images_per_chat(tmp_path):
@@ -249,3 +169,20 @@ def test_database_keeps_only_the_four_latest_images_per_chat(tmp_path):
     assert stored_images == [
         b"image-4", b"image-5", b"image-6", b"image-7"
     ]
+
+
+def test_legacy_long_term_memory_tables_are_deleted_on_startup(tmp_path):
+    path = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TABLE chat_memory (peer_id INTEGER PRIMARY KEY)")
+        connection.execute("CREATE TABLE user_memory (peer_id INTEGER, user_id INTEGER)")
+
+    ChatDatabase(path)
+
+    with sqlite3.connect(path) as connection:
+        tables = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )}
+
+    assert "chat_memory" not in tables
+    assert "user_memory" not in tables

@@ -10,7 +10,7 @@ from vkbottle.bot import Bot, Message
 
 from config import load_settings
 from core.database import ChatDatabase
-from core.ollama_client import NO_REPLY, OllamaClient, OllamaError
+from core.ollama_client import OllamaClient, OllamaError
 from core.reactions import ChatParticipation, is_directly_addressed
 from core.vk_events import incoming_event_key
 from core.vk_images import download_message_photos, extract_photo_urls
@@ -73,61 +73,7 @@ def build_bot():
     )
 
     username_cache: dict[int, str] = {}
-    memory_refresh_tasks: dict[int, asyncio.Task[None]] = {}
     chat_participation = ChatParticipation(20, 30)
-
-    async def refresh_memory_after_idle(peer_id: int) -> None:
-        """Update long-term memory only after the current conversation becomes idle."""
-        try:
-            # The task is cancelled and restarted whenever a new message arrives.
-            await asyncio.sleep(10.0)
-
-            memory_context = database.get_memory_context(peer_id)
-            memory_batch, memory_cutoff = database.get_memory_batch(
-                peer_id,
-                after_id=int(memory_context["through_message_id"]),
-                keep_recent=settings.context_messages,
-            )
-            if len(memory_batch) < 8:
-                return
-
-            updated_memory = await ollama.update_memory(
-                previous_summary=str(memory_context["summary"]),
-                messages=memory_batch,
-                existing_user_memories=memory_context["participants"],
-            )
-            database.save_memory(
-                peer_id=peer_id,
-                summary=updated_memory["chat_summary"],
-                through_message_id=memory_cutoff,
-                user_memories=updated_memory["user_memories"],
-            )
-            logger.info(
-                "Long-term memory updated in background: peer=%s "
-                "summarized_messages=%s participants=%s",
-                peer_id,
-                len(memory_batch),
-                len(updated_memory["user_memories"]),
-            )
-        except asyncio.CancelledError:
-            raise
-        except OllamaError as exc:
-            logger.warning("Background memory update failed for peer %s: %s", peer_id, exc)
-        except Exception:
-            logger.exception("Unexpected background memory error in peer %s", peer_id)
-
-    def schedule_memory_refresh(peer_id: int) -> None:
-        current = memory_refresh_tasks.get(peer_id)
-        if current is not None and not current.done():
-            current.cancel()
-        task = asyncio.create_task(refresh_memory_after_idle(peer_id))
-        memory_refresh_tasks[peer_id] = task
-
-        def cleanup(done_task: asyncio.Task[None]) -> None:
-            if memory_refresh_tasks.get(peer_id) is done_task:
-                memory_refresh_tasks.pop(peer_id, None)
-
-        task.add_done_callback(cleanup)
 
     async def get_username(user_id: int) -> str:
         if user_id in username_cache:
@@ -211,9 +157,6 @@ def build_bot():
             )
             return
 
-        pending_memory_task = memory_refresh_tasks.get(peer_id)
-        if pending_memory_task is not None and not pending_memory_task.done():
-            pending_memory_task.cancel()
 
         if text.lower().strip() in {"/clear", "/очистить", "!clear", "!очистить"}:
             chat_participation.reset(peer_id)
@@ -228,35 +171,22 @@ def build_bot():
             else:
                 spontaneous_reply = chat_participation.should_join(peer_id)
                 if not spontaneous_reply:
-                    schedule_memory_refresh(peer_id)
                     return
 
         history = database.get_history(peer_id, settings.context_messages)
-        memory_context = database.get_memory_context(peer_id)
         generation_started = asyncio.get_running_loop().time()
         try:
-            answer = await ollama.generate(
-                history,
-                memory_context,
-                spontaneous=spontaneous_reply,
-            )
+            answer = await ollama.generate(history)
         except OllamaError as exc:
             logger.warning("Generation failed for peer %s: %s", peer_id, exc)
             await message.answer(f"Не удалось получить ответ от модели: {exc}")
-            schedule_memory_refresh(peer_id)
             return
         except Exception:
             logger.exception("Unexpected generation error in peer %s", peer_id)
             await message.answer("Произошла внутренняя ошибка при генерации ответа.")
-            schedule_memory_refresh(peer_id)
             return
 
         generation_seconds = asyncio.get_running_loop().time() - generation_started
-        if spontaneous_reply and answer == NO_REPLY:
-            logger.info("Stayed silent: no natural chat entry point in peer=%s", peer_id)
-            schedule_memory_refresh(peer_id)
-            return
-
         logger.info(
             "Ollama generation completed: peer=%s duration=%.2fs output_chars=%s",
             peer_id,
@@ -284,9 +214,6 @@ def build_bot():
             len(answer),
         )
 
-        # Memory summarization uses the same local model, so run it only after
-        # sending the answer and after the conversation has been idle for 10 seconds.
-        schedule_memory_refresh(peer_id)
 
     return bot, ollama, logger
 
