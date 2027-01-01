@@ -10,8 +10,8 @@ from vkbottle.bot import Bot, Message
 
 from config import load_settings
 from core.database import ChatDatabase
-from core.ollama_client import OllamaClient, OllamaError
-from core.reactions import is_directly_addressed
+from core.ollama_client import NO_REPLY, OllamaClient, OllamaError
+from core.reactions import ChatParticipation, is_directly_addressed
 from core.vk_events import incoming_event_key
 from core.vk_images import download_message_photos, extract_photo_urls
 
@@ -74,6 +74,7 @@ def build_bot():
 
     username_cache: dict[int, str] = {}
     memory_refresh_tasks: dict[int, asyncio.Task[None]] = {}
+    chat_participation = ChatParticipation(20, 30)
 
     async def refresh_memory_after_idle(peer_id: int) -> None:
         """Update long-term memory only after the current conversation becomes idle."""
@@ -215,23 +216,30 @@ def build_bot():
             pending_memory_task.cancel()
 
         if text.lower().strip() in {"/clear", "/очистить", "!clear", "!очистить"}:
+            chat_participation.reset(peer_id)
             database.clear_peer(peer_id)
             await message.answer("Контекст этой беседы очищен.")
             return
 
-        # Normal chat replies still require a direct address in group conversations.
-        if not is_private and not is_directly_addressed(
-            message,
-            settings.vk_group_id,
-        ):
-            schedule_memory_refresh(peer_id)
-            return
+        spontaneous_reply = False
+        if not is_private:
+            if is_directly_addressed(message, settings.vk_group_id):
+                chat_participation.reset(peer_id)
+            else:
+                spontaneous_reply = chat_participation.should_join(peer_id)
+                if not spontaneous_reply:
+                    schedule_memory_refresh(peer_id)
+                    return
 
         history = database.get_history(peer_id, settings.context_messages)
         memory_context = database.get_memory_context(peer_id)
         generation_started = asyncio.get_running_loop().time()
         try:
-            answer = await ollama.generate(history, memory_context)
+            answer = await ollama.generate(
+                history,
+                memory_context,
+                spontaneous=spontaneous_reply,
+            )
         except OllamaError as exc:
             logger.warning("Generation failed for peer %s: %s", peer_id, exc)
             await message.answer(f"Не удалось получить ответ от модели: {exc}")
@@ -244,6 +252,11 @@ def build_bot():
             return
 
         generation_seconds = asyncio.get_running_loop().time() - generation_started
+        if spontaneous_reply and answer == NO_REPLY:
+            logger.info("Stayed silent: no natural chat entry point in peer=%s", peer_id)
+            schedule_memory_refresh(peer_id)
+            return
+
         logger.info(
             "Ollama generation completed: peer=%s duration=%.2fs output_chars=%s",
             peer_id,
