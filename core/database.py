@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+MAX_STORED_IMAGES_PER_CHAT = 4
+
 
 class ChatDatabase:
     """Persistent conversation history and long-term memory, isolated by VK peer."""
@@ -160,6 +162,20 @@ class ChatDatabase:
                     (message_id, position, mime_type, image_data, created_at)
                     VALUES (?, ?, ?, ?, ?)
                 """, (message_id, position, mime_type, sqlite3.Binary(data), time.time()))
+
+            # Only the newest four images are ever passed to the model.
+            # Discard older BLOBs so the database does not grow with old photos.
+            db.execute("""
+                DELETE FROM message_images
+                WHERE id IN (
+                    SELECT image.id
+                    FROM message_images AS image
+                    JOIN messages AS message ON message.id = image.message_id
+                    WHERE message.peer_id = ?
+                    ORDER BY message.id DESC, image.position ASC
+                    LIMIT -1 OFFSET ?
+                )
+            """, (peer_id, MAX_STORED_IMAGES_PER_CHAT))
             return True
 
     def add_assistant_message(self, peer_id: int, content: str) -> None:
@@ -177,7 +193,7 @@ class ChatDatabase:
         self,
         peer_id: int,
         limit: int = 24,
-        image_limit: int = 4,
+        image_limit: int = MAX_STORED_IMAGES_PER_CHAT,
     ) -> list[dict[str, Any]]:
         with self._lock, self._session() as db:
             rows = db.execute("""
