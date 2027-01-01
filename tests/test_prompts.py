@@ -37,11 +37,9 @@ def test_system_prompt_discourages_repetition_and_hallucinations():
     assert "Не пересказывай сообщение собеседника" in SYSTEM_PROMPT
 
 
-def test_style_examples_are_two_balanced_pairs():
-    assert len(STYLE_EXAMPLES) == 6
-    assert [item["role"] for item in STYLE_EXAMPLES] == [
-        "user", "assistant", "user", "assistant", "user", "assistant"
-    ]
+def test_style_examples_are_six_balanced_pairs():
+    assert len(STYLE_EXAMPLES) == 12
+    assert [item["role"] for item in STYLE_EXAMPLES] == ["user", "assistant"] * 6
 
 
 def test_build_messages_places_examples_before_real_history():
