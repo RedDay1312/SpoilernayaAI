@@ -37,6 +37,13 @@ def test_system_prompt_discourages_repetition_and_hallucinations():
     assert "Не пересказывай сообщение собеседника" in SYSTEM_PROMPT
 
 
+def test_persona_allows_contextual_rudeness_and_profanity():
+    assert "можешь выругаться, грубо пошутить, огрызнуться или послать собеседника" in SYSTEM_PROMPT
+    assert "не включай режим психолога и не читай нотации" in SYSTEM_PROMPT
+    assert "Если просят сказать матное слово, можешь просто сказать его" in SYSTEM_PROMPT
+    assert "Не используй канцелярские и ботские заготовки" in SYSTEM_PROMPT
+
+
 def test_style_examples_are_six_balanced_pairs():
     assert len(STYLE_EXAMPLES) == 12
     assert [item["role"] for item in STYLE_EXAMPLES] == ["user", "assistant"] * 6
