@@ -5,7 +5,7 @@ import json
 
 import httpx
 
-from core.prompts import STYLE_EXAMPLES, SYSTEM_PROMPT
+from core.prompts import SPONTANEOUS_PROMPT, STYLE_EXAMPLES, SYSTEM_PROMPT
 
 MAX_PARTICIPANTS_IN_PROMPT = 12
 MAX_PARTICIPANT_MEMORY_CHARS = 500
@@ -237,13 +237,7 @@ class OllamaClient:
         if memory_message:
             system_content += "\n\n" + memory_message
         if spontaneous:
-            system_content += (
-                "\n\nСЕЙЧАС ТЫ РЕШАЕШЬ, СТОИТ ЛИ ВСТУПАТЬ В РАЗГОВОР. "
-                "Посмотри на последние сообщения и общий контекст. Напиши короткую "
-                "естественную реплику только если действительно есть что добавить. "
-                "Не вклинивайся в личный разговор, чужой спор или чужой адресный вопрос. "
-                f"Если подходящего повода нет, верни ровно {NO_REPLY}."
-            )
+            system_content += "\\n\\n" + SPONTANEOUS_PROMPT
 
         # Few-shot pairs teach tone and response shape. They are explicitly
         # identified as examples in the system prompt and never enter SQLite history.
